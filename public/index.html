@@ -134,6 +134,15 @@
   .ad-lg { width: 728px; max-width: 100%; height: 90px; margin-top: 56px; }
   .ad-home-sm { width: 320px; height: 50px; margin: 48px auto 0; display: none; }
   .ad-bar { width: 320px; height: 50px; }
+  .ad-native { width: 100%; max-width: 728px; min-height: 120px; margin-top: 48px; }
+  /* color-scheme: light matches the ad pages, so the browser doesn't paint an opaque white
+     backdrop behind them in dark mode: empty slots stay transparent until an ad fills them. */
+  .ad iframe { display: block; width: 100%; height: 100%; border: 0; color-scheme: light; }
+  .sponsored {
+    display: flex; justify-content: space-between; gap: 16px; margin-top: 28px; padding: 11px 0;
+    border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); text-decoration: none;
+  }
+  .sponsored span:first-child { color: var(--ink-3); }
   @media (max-width: 1100px) { .ad-bar { display: none; } }
   @media (max-width: 760px) { .ad-lg { display: none; } .ad-home-sm { display: grid; } }
   .rail .legal { margin-top: auto; font-size: 13px; }
@@ -289,10 +298,12 @@
       <div class="label" id="listLabel"></div>
       <div class="rows" id="list"></div>
     </div>
-    <!-- AD SLOT 728x90 (desktop home): replace the <span> inside with your network's 728x90 code -->
-    <div class="ad ad-lg" id="adHome"><span>advertisement</span></div>
-    <!-- AD SLOT 320x50 (phone home): replace the <span> inside with your network's 320x50 code -->
-    <div class="ad ad-home-sm" id="adHomeSm"><span>advertisement</span></div>
+    <!-- Ad slots. Each loads a page from /ads/ (holding the network's code) in a sandboxed frame:
+         see loadAds() below. -->
+    <a class="w sponsored" id="smartlink" href="https://araplhn.org/4/79a9f52cecd2c8d4374b0d794cd27ac0" target="_blank" rel="sponsored noopener noreferrer"><span>sponsored</span><span>visit our sponsor</span></a>
+    <div class="ad ad-native" id="adNative" data-ad="/ads/native.html"><span>advertisement</span></div>
+    <div class="ad ad-lg" id="adHome" data-ad="/ads/728.html"><span>advertisement</span></div>
+    <div class="ad ad-home-sm" id="adHomeSm" data-ad="/ads/320.html"><span>advertisement</span></div>
   </main>
 </div>
 
@@ -315,8 +326,8 @@
     <button class="ib" id="devBtn" data-act="devtools" aria-label="devtools" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/></svg></button>
     <button class="ib" id="perfBtn" data-act="perf" aria-label="performance monitor" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></button>
     <button class="ib" data-act="home" title="home" aria-label="home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg></button>
-    <!-- AD SLOT 320x50 (browsing bar, wide screens): replace the <span> inside with your network's 320x50 code -->
-    <div class="ad ad-bar" id="adBar"><span>advertisement</span></div>
+    <!-- Ad slot 320x50 (browsing bar, wide screens): loads /ads/320.html, see loadAds() -->
+    <div class="ad ad-bar" id="adBar" data-ad="/ads/320.html"><span>advertisement</span></div>
   </div>
   <div class="progress" id="progress"></div>
   <div id="stage">
@@ -641,6 +652,7 @@
     if (!t.loading) $("progress").className = "progress";
     renderTabs();
     markTools();
+    loadAds();
   }
   function activate(i) {
     cur = Math.max(0, Math.min(i, tabs.length - 1));
@@ -1106,6 +1118,34 @@
   $("back").onclick = () => win()?.history.back();
   $("fwd").onclick = () => win()?.history.forward();
   $("reload").onclick = () => { if (!win()) return; progress(true); active().loading = true; renderTabs(); win().location.reload(); };
+
+  /* ── ads ──
+   * Ad code never runs in this page. Proxied sites share this page's origin, so a script here
+   * could read them (logged-in sessions included). Each slot instead loads its own page from
+   * /ads/ in a sandboxed frame without allow-same-origin: the ad runs in an opaque origin, can
+   * open clicks in a new tab, and can't navigate Relay or read anything of it. Slots load only
+   * once they're on screen, so the hidden one of each pair never loads. */
+  function loadAds() {
+    for (const slot of document.querySelectorAll(".ad[data-ad]")) {
+      if (slot.dataset.loaded || !slot.getClientRects().length) continue; // already loaded, or hidden
+      const f = document.createElement("iframe");
+      f.title = "advertisement";
+      f.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox");
+      f.setAttribute("scrolling", "no");
+      f.src = slot.dataset.ad;
+      slot.replaceChildren(f);
+      slot.dataset.loaded = "1";
+    }
+  }
+  // The native ad's height depends on its content; its frame reports it (other slots are fixed sizes).
+  addEventListener("message", (e) => {
+    const h = Number(e.data?.relayAdHeight);
+    if (!h) return;
+    const f = [...document.querySelectorAll(".ad-native iframe")].find((x) => x.contentWindow === e.source);
+    if (f) f.parentElement.style.height = Math.min(Math.max(h, 50), 900) + "px";
+  });
+  let adResize;
+  addEventListener("resize", () => { clearTimeout(adResize); adResize = setTimeout(loadAds, 300); });
 
   renderRecent();
   restoreTabs();

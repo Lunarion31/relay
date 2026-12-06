@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden}</style>
+</head><body>
+<!-- Adsterra banner 320x50. Loaded by Relay (phone home page, browsing bar) in a sandboxed frame. -->
+<script>
+  atOptions = {
+    'key' : '37710108c09ca259b35959930396e8ad',
+    'format' : 'iframe',
+    'height' : 50,
+    'width' : 320,
+    'params' : {}
+  };
+</script>
+<script data-cfasync="false" src="https://bauval.org/22/37710108c09ca259b35959930396e8ad"></script>
+<script>
+  // Tell Relay how tall the ad is, so its slot can fit it. This page runs sandboxed: it can
+  // talk to Relay only through this message, and cannot read Relay or the sites it proxies.
+  new ResizeObserver(() => parent.postMessage({ relayAdHeight: document.documentElement.scrollHeight }, "*"))
+    .observe(document.documentElement);
+</script>
+</body></html>

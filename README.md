@@ -40,3 +40,10 @@ Engine and connection are switchable in ⌘K → tune.
 
 Ad slots are marked in `public/index.html` (`.ad-lg` on home, `.ad-sm` in the bar): replace those
 divs with your ad network's tags.
+
+## License
+
+Relay's own code is [MIT](LICENSE). The packages it installs from npm aren't part of this repo and
+keep their own licenses: Ultraviolet, epoxy-transport and libcurl-transport are AGPL-3.0, wisp-js is
+LGPL-3.0, Scramjet and Eruda are MIT. AGPL means anyone running a modified copy of those as a public
+service has to offer the source of the changes to its users.

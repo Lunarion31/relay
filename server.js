@@ -1,6 +1,6 @@
 // Relay server. The proxying itself happens in the visitor's browser: a service worker
 // (Ultraviolet) rewrites every request and script, and sends traffic through this server's
-// /wisp/ WebSocket endpoint, which opens the real connections to websites.
+// WebSocket endpoint, which opens the real connections to websites.
 // This file serves the static files and that endpoint.
 import http from "node:http";
 import fs from "node:fs";
@@ -23,6 +23,18 @@ const { libcurlPath } = require("@mercuryworkshop/libcurl-transport");
 
 const PORT = process.env.PORT || 8080;
 const PUB = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
+
+// Layer 1 endpoint camouflage: the wisp WebSocket does not live at the well-known
+// /wisp/ path. It lives at WISP_PATH, which looks like a normal API endpoint.
+// Change it with the WISP_PATH env var, and change WISP_PATH in public/frame.html
+// to match — the client has no way to learn it from the server.
+const WISP_PATH = (() => {
+  let p = process.env.WISP_PATH || "/api/sync/";
+  if (!p.startsWith("/")) p = "/" + p;
+  if (!p.endsWith("/")) p += "/";
+  return p;
+})();
+const WISP_PATH_NO_SLASH = WISP_PATH.slice(0, -1);
 
 // Safety limits on outgoing connections: web ports only, TCP only, no private or
 // loopback addresses (the library's default), and a cap per visitor.
@@ -97,6 +109,12 @@ const server = http.createServer((req, res) => {
   const { pathname } = new URL(req.url, "http://x");
   const host = hostOf(req);
   if (pathname === "/api/games" && req.method === "GET") return serveGameCatalog(res);
+  // A plain GET to the WebSocket path is not a proxy request. Answer like a normal
+  // WebSocket endpoint would, instead of 404ing a path that only upgrades.
+  if (pathname === WISP_PATH || pathname === WISP_PATH_NO_SLASH) {
+    res.writeHead(426, { "content-type": "text/plain", "upgrade": "websocket", "connection": "Upgrade" });
+    return res.end("Upgrade Required");
+  }
   if (host.startsWith("go.") && (pathname === "/" || pathname === "/index.html")) {
     res.writeHead(302, { location: protoOf(req) + "://" + host.slice(3) + "/" });
     return res.end();
@@ -118,8 +136,17 @@ const server = http.createServer((req, res) => {
 });
 
 server.on("upgrade", (req, socket, head) => {
-  if (req.url.startsWith("/wisp/")) wisp.routeRequest(req, socket, head);
-  else socket.destroy();
+  const pathname = new URL(req.url, "http://x").pathname;
+  if (pathname === WISP_PATH || pathname === WISP_PATH_NO_SLASH || pathname.startsWith(WISP_PATH)) {
+    wisp.routeRequest(req, socket, head);
+    return;
+  }
+  // Not our endpoint. Answer with a normal HTTP error instead of dropping the
+  // socket, which is a fingerprintable tell for active probing.
+  try {
+    socket.write("HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot found");
+  } catch {}
+  socket.end();
 });
 
 server.listen(PORT, () => console.log(`Relay running at http://localhost:${PORT}`));

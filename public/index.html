@@ -372,7 +372,7 @@
   const alt = (k) => (isMac ? "⌥" : "alt+") + k;
 
   /* ── engines & connections ──
-   * engine: which rewriter runs the site. connection: how traffic reaches our /wisp/ server.
+   * engine: which rewriter runs the site. connection: how traffic reaches our WebSocket server.
    * Any engine works with any connection; both are chosen in ⌘K → tune, and both run inside
    * each tab's frame (frame.html), not in this page. */
   const ENGINES = ["scramjet", "ultraviolet"];

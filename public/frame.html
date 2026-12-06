@@ -56,7 +56,12 @@
       decode: (href) => uvCfg.decodeUrl(new URL(href).pathname.slice(uvCfg.prefix.length) + new URL(href).search),
     },
   };
-  const wispUrl = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/wisp/";
+  // Layer 1 endpoint camouflage: the wisp WebSocket lives at WISP_PATH, not the
+  // well-known /wisp/ path. Keep this in sync with WISP_PATH in server.js (or its
+  // WISP_PATH env var). On https this is wss://, so prod traffic is TLS only; ws://
+  // is only for http, i.e. localhost dev.
+  const WISP_PATH = "/api/sync/";
+  const wispUrl = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + WISP_PATH;
   const CONNECTIONS = {
     epoxy: ["/epoxy/index.mjs", [{ wisp: wispUrl }]],
     libcurl: ["/libcurl/index.mjs", [{ websocket: wispUrl }]],

@@ -18,7 +18,8 @@ Then open http://localhost:8080 (set `PORT` to use another port). Service worker
 - **Engines:** Scramjet (default) or Ultraviolet rewrite each site so it runs inside Relay.
   Both live in one service worker, `public/sw.js`.
 - **Connection:** traffic goes over the [wisp](https://github.com/MercuryWorkshop/wisp-protocol)
-  protocol to `/wisp/` on this server, through epoxy or libcurl (both encrypt end to end, in the browser).
+  protocol to a configurable WebSocket path on this server (`WISP_PATH`, default
+  `/api/sync/`), through epoxy or libcurl (both encrypt end to end, in the browser).
 - **Server:** `server.js` serves `public/` and the engine files from `node_modules`, and runs the wisp endpoint.
 - **Page:** everything else is `public/index.html`: home, tabs, the ⌘K palette, devtools (Eruda)
   and the performance monitor.

@@ -17,6 +17,12 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
+<script src="/origins.js"></script>
+<script>
+  // The interface belongs on the shell origin; the proxy origin is only for sites (origins.js).
+  if (RELAY_ORIGINS.split && location.origin !== RELAY_ORIGINS.shell && !RELAY_ORIGINS.shells.includes(location.origin))
+    location.replace(RELAY_ORIGINS.shell + "/" + location.hash);
+</script>
 <style>
   /* ── palette: one warm gray family per theme, one accent. Dark is jet black. ── */
   html[data-theme="dark"] {
@@ -353,13 +359,8 @@
   </div>
 </div>
 
-<script src="/baremux/index.js"></script>
-<script src="/uv/uv.bundle.js"></script>
-<script src="/uv/uv.config.js"></script>
-<script src="/scram/scramjet.all.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
-  const uvCfg = __uv$config;
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
   if (!isMac) document.querySelectorAll("kbd.mod").forEach((k) => (k.textContent = "ctrl k"));
   // Tab shortcuts use Option/Alt: browsers keep ⌘T, ⌘W and ⌘1–9 for their own tabs.
@@ -367,84 +368,13 @@
 
   /* ── engines & connections ──
    * engine: which rewriter runs the site. connection: how traffic reaches our /wisp/ server.
-   * Any engine works with any connection; both are chosen in ⌘K → tune. */
-  const ENGINES = {
-    scramjet: {
-      prefix: "/scramjet/",
-      encode: (url) => sj.encodeUrl(url),
-      decode: (href) => sj.decodeUrl(href),
-    },
-    ultraviolet: {
-      prefix: uvCfg.prefix,
-      encode: (url) => uvCfg.prefix + uvCfg.encodeUrl(url),
-      decode: (href) => uvCfg.decodeUrl(new URL(href).pathname.slice(uvCfg.prefix.length) + new URL(href).search),
-    },
-  };
-  const wispUrl = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/wisp/";
-  const CONNECTIONS = {
-    epoxy: ["/epoxy/index.mjs", [{ wisp: wispUrl }]],
-    libcurl: ["/libcurl/index.mjs", [{ websocket: wispUrl }]],
-  };
-  const pick = (key, table, fallback) => (table[localStorage.getItem(key)] ? localStorage.getItem(key) : fallback);
+   * Any engine works with any connection; both are chosen in ⌘K → tune, and both run inside
+   * each tab's frame (frame.html), not in this page. */
+  const ENGINES = ["scramjet", "ultraviolet"];
+  const CONNECTIONS = ["epoxy", "libcurl"];
+  const pick = (key, list, fallback) => (list.includes(localStorage.getItem(key)) ? localStorage.getItem(key) : fallback);
   const engineName = () => pick("relay.engine", ENGINES, "scramjet");
   const connName = () => pick("relay.conn", CONNECTIONS, "epoxy");
-
-  const { ScramjetController } = $scramjetLoadController();
-  const sj = new ScramjetController({
-    files: { wasm: "/scram/scramjet.wasm.wasm", all: "/scram/scramjet.all.js", sync: "/scram/scramjet.sync.js" },
-  });
-  const conn = new BareMux.BareMuxConnection("/baremux/worker.js");
-  async function useConnection() {
-    try {
-      await conn.setTransport(...CONNECTIONS[connName()]);
-    } catch (e) {
-      if (connName() === "epoxy") throw e;
-      console.warn("relay: " + connName() + " failed, falling back to epoxy", e);
-      localStorage.setItem("relay.conn", "epoxy");
-      $("status").textContent = "that connection didn't load, so relay switched back to epoxy.";
-      await conn.setTransport(...CONNECTIONS.epoxy);
-    }
-  }
-
-  // Scramjet keeps its settings in an IndexedDB called "$scramjet" (version 1) and only creates
-  // its tables when the database is first made. If this origin already has a "$scramjet" that's
-  // missing tables (e.g. left by another Scramjet build on the same localhost port), every
-  // proxied page fails. So before anything opens it, check it and delete it if it's incomplete.
-  const SJ_DB = "$scramjet";
-  const SJ_STORES = ["config", "cookies", "publicSuffixList", "redirectTrackers", "referrerPolicies"];
-  const idbReq = (req) => new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
-  async function repairScramjetDb() {
-    if (!indexedDB.databases) return;
-    const exists = (await indexedDB.databases()).some((d) => d.name === SJ_DB);
-    if (!exists) return; // opening it here would create an empty one, which is the very problem
-    const db = await idbReq(indexedDB.open(SJ_DB));
-    const ok = SJ_STORES.every((s) => db.objectStoreNames.contains(s));
-    db.close();
-    if (ok) return;
-    console.warn("relay: Scramjet's database is incomplete, resetting it");
-    await resetScramjetDb();
-  }
-  // Delete "$scramjet" so Scramjet can rebuild it. The service worker holds it open, which blocks
-  // the delete, and it stays alive while it controls this page: so unregister it, reload once
-  // without it, then delete.
-  async function resetScramjetDb() {
-    setStatus("resetting relay's storage…");
-    for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
-    if (navigator.serviceWorker.controller && !sessionStorage.getItem("relay.reset")) {
-      sessionStorage.setItem("relay.reset", "1");
-      location.reload();
-      return new Promise(() => {}); // the reload takes over
-    }
-    sessionStorage.removeItem("relay.reset");
-    await new Promise((res, rej) => {
-      const req = indexedDB.deleteDatabase(SJ_DB);
-      req.onsuccess = () => res();
-      req.onerror = () => rej(req.error);
-      // Something still has it open: the old worker shuts down on its own within about 30s.
-      req.onblocked = () => setStatus("resetting relay's storage… this can take up to 30 seconds.");
-    });
-    setStatus("");
-  }
   // A short message at the bottom of the screen, for things that go wrong while browsing.
   let toastTimer;
   function toast(text) {
@@ -459,30 +389,73 @@
     s.style.color = isError ? "" : "var(--ink-3)";
   }
 
-  async function initScramjet() {
+  /* ── origins ──
+   * Sites run on the proxy origin (see origins.js), so nothing on this page, ad scripts included,
+   * can read them. Use it only if it answers: without it (no DNS record yet, a preview deploy),
+   * sites run on this origin like before, and the interface ads that need the split stay off. */
+  let PROXY = null;
+  const proxyReady = (async () => {
+    const O = RELAY_ORIGINS;
+    if (!O.split || location.origin !== O.shell && !O.shells.includes(location.origin)) return (PROXY = location.origin);
     try {
-      await sj.init();
+      const ctl = new AbortController();
+      setTimeout(() => ctl.abort(), 6000);
+      const r = await fetch(O.proxy + "/origins.js", { cache: "no-store", signal: ctl.signal });
+      if (r.ok && (await r.text()).includes("RELAY_ORIGINS")) return (PROXY = O.proxy);
+    } catch {}
+    console.warn("relay: " + O.proxy + " didn't answer, so sites run on this origin");
+    return (PROXY = location.origin);
+  })();
+  const isSplit = () => PROXY && PROXY !== location.origin;
+  proxyReady.then(async () => {
+    if ($("status").textContent.startsWith("starting")) setStatus("");
+    if (!isSplit()) { localStorage.removeItem("relay.split"); return; }
+    if (await clearOldProxyData()) loadShellAds();
+  });
+
+  // Before the split, sites ran on this origin and left their data here: logins in Scramjet's and
+  // Ultraviolet's databases, their local storage, the old service worker. Ad scripts run on this
+  // origin now, so delete all of it (once) before any of them load. Relay's own settings stay.
+  async function clearOldProxyData() {
+    if (localStorage.getItem("relay.split") === "1") return true;
+    try {
+      for (const r of (await navigator.serviceWorker?.getRegistrations()) || []) await r.unregister();
+      for (const k of (await self.caches?.keys()) || []) await caches.delete(k);
+      for (const s of [localStorage, sessionStorage])
+        for (const k of Object.keys(s)) if (!k.startsWith("relay.")) s.removeItem(k);
+      const dbs = indexedDB.databases ? await indexedDB.databases() : [{ name: "$scramjet" }, { name: "__op" }];
+      const gone = await Promise.all(dbs.filter((d) => d.name).map((d) => new Promise((res) => {
+        const req = indexedDB.deleteDatabase(d.name);
+        req.onsuccess = () => res(true);
+        req.onerror = () => res(false);
+        setTimeout(() => res(false), 4000); // held open by the old worker: finishes on a later visit
+      })));
+      if (!gone.every(Boolean)) return false;
+      localStorage.setItem("relay.split", "1");
+      return true;
     } catch (e) {
-      if (!/object store|IDBDatabase|NotFoundError/i.test(String(e))) throw e;
-      console.warn("relay: Scramjet couldn't start, resetting its database", e);
-      await resetScramjetDb();
-      await sj.init();
+      console.warn("relay: couldn't clear old data", e);
+      return false;
     }
   }
 
-  const ready = (async () => {
-    if (!("serviceWorker" in navigator)) throw new Error("this browser doesn't support service workers.");
-    await repairScramjetDb();
-    // The page must create Scramjet's database (with all its tables) before the service worker
-    // starts: the worker opens it on startup and would otherwise create it with only some tables.
-    await initScramjet();
-    await navigator.serviceWorker.register("/sw.js", { scope: "/" });
-    await navigator.serviceWorker.ready;
-    await useConnection();
-  })();
-  let readyState = "starting";
-  ready.then(() => { readyState = "ready"; if ($("status").textContent.startsWith("starting")) setStatus(""); },
-    (e) => { readyState = "failed"; setStatus("relay couldn't start: " + e.message, true); });
+  /* Ads that have to run on this page itself: a popunder opens on a click on the page, which a
+   * sandboxed frame can't do. They load only when sites are on the proxy origin (above), where
+   * these scripts can't reach them. They can still see this page: the address bar, open tabs'
+   * addresses and the recent list (the privacy policy says so, section 5). */
+  const SHELL_ADS = [
+    "https://abscloud.org/1/3d88ed806478cd239817d2eff65c6921", // Adsterra popunder
+    // "https://bauval.org/14/ead26fe5add601e90822b7b184350da2", // Adsterra social bar (not in use)
+  ];
+  function loadShellAds() {
+    for (const src of SHELL_ADS) {
+      const s = document.createElement("script");
+      s.src = src;
+      s.async = true;
+      s.setAttribute("data-cfasync", "false");
+      document.body.append(s);
+    }
+  }
 
   /* ── settings & recents ── */
   const store = {
@@ -586,31 +559,42 @@
   // After switching engine or connection, load the current site again with the new choice.
   function reopen() {
     const t = active();
-    if (t.frame && t.url) load(t, t.url);
+    if (t.frame && t.url) load(t, t.url, true);
   }
 
   /* ── tabs ──
-   * Each tab is { url, title, frame, loading }. A tab with no frame shows the home page; a
-   * restored tab gets its frame (and loads) the first time it's switched to. */
+   * Each tab is { url, title, frame, loading, ready, devtools, stats }. A tab with no frame shows
+   * the home page; a restored tab gets its frame (and loads) the first time it's switched to.
+   * The frame is frame.html on the proxy origin, and it talks to this page only by messages:
+   * see "messages from tabs" below, and the list at the top of frame.html. */
   let tabs = [], cur = 0;
-  const blankTab = () => ({ url: "", title: "", frame: null, loading: false });
+  const blankTab = () => ({ url: "", title: "", frame: null, loading: false, ready: false, devtools: false, stats: null });
   const active = () => tabs[cur];
   const tabLabel = (t) => t.title || (t.url ? host(t.url) : "new tab");
 
-  async function load(t, url) {
+  // Tell a tab's frame to do something. Only once it has said it's ready; until then it's starting.
+  function post(t, type, data = {}) {
+    if (t?.frame && t.ready) t.frame.contentWindow.postMessage({ relay: type, ...data }, PROXY);
+  }
+  let loads = 0;
+  const frameSrc = (url) => PROXY + "/frame.html?engine=" + engineName() + "&conn=" + connName() +
+    "&n=" + ++loads + "#" + encodeURIComponent(url); // n: a new address always loads the frame anew
+
+  // fresh: start the frame over (after the engine or connection changes).
+  async function load(t, url, fresh) {
     t.url = url;
-    // Never fail silently: say we're still starting, or why we can't.
-    if (readyState === "starting" && !$("status").textContent) setStatus("starting relay…");
-    try { await ready; } catch { return; }
+    // Never fail silently: say we're still starting.
+    if (!PROXY && !$("status").textContent) setStatus("starting relay…");
+    await proxyReady;
     if (!tabs.includes(t)) return; // closed while relay was starting
     t.loading = true;
-    const src = ENGINES[engineName()].encode(url);
-    if (t.frame) t.frame.src = src;
+    if (t.frame && t.ready && !fresh) post(t, "navigate", { url });
+    else if (t.frame) { t.ready = false; t.frame.src = frameSrc(url); }
     else {
       const f = document.createElement("iframe");
       f.title = "browsing";
-      f.src = src; // set before it's in the page, so it doesn't fire a load for about:blank
-      f.addEventListener("load", () => frameLoaded(t, f));
+      f.allow = "fullscreen; clipboard-read; clipboard-write; autoplay; encrypted-media; picture-in-picture";
+      f.src = frameSrc(url); // set before it's in the page, so it doesn't fire a load for about:blank
       t.frame = f;
       $("stage").append(f);
     }
@@ -618,21 +602,13 @@
     else renderTabs();
     saveTabs();
   }
-  function frameLoaded(t, f) {
-    if (t.frame !== f) return;
+  function frameLoaded(t, url, title) {
     t.loading = false;
-    try {
-      const loc = f.contentWindow.location;
-      const eng = Object.values(ENGINES).find((e) => loc.pathname.startsWith(e.prefix));
-      if (eng) {
-        t.url = eng.decode(loc.href);
-        t.title = f.contentDocument.title;
-        remember(t.url, t.title);
-      }
-      // Shortcuts keep working while focus is inside the site.
-      f.contentWindow.addEventListener("keydown", onKey, true);
-    } catch {}
-    if (t.devtools) setDevtools(t, true);
+    if (typeof url === "string" && /^https?:\/\//i.test(url)) {
+      t.url = url;
+      t.title = typeof title === "string" ? title.slice(0, 300) : "";
+      remember(t.url, t.title);
+    }
     if (t === active()) { show(); progress(false); }
     else renderTabs();
     saveTabs();
@@ -716,100 +692,16 @@
     if (!tabs.length) tabs.push(blankTab());
     cur = Math.max(0, Math.min(Number(saved?.cur) || 0, tabs.length - 1));
   }
-  // Sites change their titles after loading (and single-page apps change pages without a load),
-  // so check now and then.
-  setInterval(() => {
-    let changed = false;
-    for (const t of tabs) {
-      try {
-        const title = t.frame?.contentDocument?.title;
-        if (title && title !== t.title) { t.title = title; changed = true; }
-      } catch {}
-    }
-    if (!changed) return;
-    renderTabs();
-    saveTabs();
-    if (active().frame) document.title = tabLabel(active()) + " · relay";
-  }, 1500);
-
   /* ── devtools ──
-   * A web page can't open the browser's own DevTools, so Relay injects Eruda (console, elements,
-   * network, sources, storage) into the site's frame. It's per tab, and comes back after the tab
-   * navigates. The site's frame is same-origin with Relay, so we can reach into it directly. */
-  let erudaSrc;
-  async function injectEruda(t) {
-    const w = t.frame?.contentWindow, d = t.frame?.contentDocument;
-    if (!w || !d?.documentElement) throw new Error("this page isn't ready yet");
-    if (!w.eruda) {
-      erudaSrc ??= fetch("/eruda/eruda.js").then((r) => { if (!r.ok) throw new Error(r.status === 404 ? "the server needs a restart to serve them" : "the server answered " + r.status); return r.text(); })
-        .catch((e) => { erudaSrc = null; throw e; }); // so a later try can succeed
-      const code = await erudaSrc;
-      // Use Relay's own copies of these DOM methods: the proxy wraps the frame's versions, and
-      // Eruda must run as-is. The wrapper hides any module loader the site has, so Eruda sets window.eruda.
-      const s = Document.prototype.createElement.call(d, "script");
-      Object.getOwnPropertyDescriptor(Node.prototype, "textContent").set.call(s, "(function(define,module,exports){" + code + "\n}).call(self);");
-      Node.prototype.appendChild.call(d.head || d.documentElement, s);
-      if (!w.eruda) throw new Error("devtools couldn't start on this page");
-      w.eruda.init({
-        useShadowDom: true,
-        // No "sources": it re-downloads files by their proxied address, which fails behind the proxy.
-        tool: ["console", "elements", "network", "resources", "info", "snippets"],
-        defaults: { theme: document.documentElement.dataset.theme === "dark" ? "AMOLED" : "Light", displaySize: 45, transparency: 1 },
-      });
-      try { w.eruda._entryBtn.hide(); } catch {} // Relay's bar button replaces Eruda's floating gear
-      fixErudaConsole(w);
-    }
-    return w.eruda;
-  }
-  // Make Eruda's console behave like the site's own console.
-  function fixErudaConsole(w) {
-    const logger = w.eruda.get("console")?._logger;
-    if (logger) {
-      // Typed code has to go through the proxy's rewriter, like the site's own scripts do. Without
-      // it, location, cookies and fetch() talk to Relay instead of the site.
-      const rewrite = (code) => {
-        if (typeof w.$scramjet$rewrite === "function") return w.$scramjet$rewrite(code);
-        if (typeof w.__uv?.rewriteJS === "function") return w.__uv.rewriteJS(code);
-        return code;
-      };
-      logger.evalJs = function (code) {
-        // Run "{a: 1}" as an object, not a block, like DevTools does. Check it parses first, so the
-        // code runs once (Eruda's own version runs it twice if it throws).
-        let wrapped = true;
-        try { new w.Function("return (" + code + "\n)"); } catch { wrapped = false; }
-        this.injectGlobal();
-        try {
-          const result = (0, w.eval)(rewrite(wrapped ? "(" + code + "\n)" : code));
-          this.setGlobal("$_", result);
-          return result;
-        } finally { this.clearGlobal(); }
-      };
-    }
-    // Enter runs the code; Shift+Enter adds a new line.
-    const root = w.document.getElementById("eruda")?.shadowRoot;
-    root?.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" || e.shiftKey || e.isComposing || !e.target.closest?.(".eruda-js-input")) return;
-      e.preventDefault();
-      root.querySelector(".eruda-execute")?.click();
-    }, true);
-  }
-  // Eruda can also be closed with its own ×, so ask it whether it's open rather than trusting our flag.
-  const devtoolsOpen = (t) => { try { return !!t.frame?.contentWindow?.eruda?._devTools?._isShow; } catch { return false; } };
-  async function setDevtools(t, on) {
+   * A web page can't open the browser's own DevTools, so each tab's frame injects Eruda (console,
+   * elements, network, storage) into its site. It's per tab, and comes back after the tab
+   * navigates. The frame reports whether it's open, since Eruda has its own × too. */
+  function setDevtools(t, on) {
     t.devtools = on;
     markTools();
-    if (!t.frame) return;
-    try {
-      if (on) (await injectEruda(t)).show();
-      else t.frame.contentWindow?.eruda?.hide();
-    } catch (e) {
-      console.warn("relay devtools:", e);
-      toast("devtools didn't open: " + e.message);
-      t.devtools = false;
-      markTools();
-    }
+    post(t, "devtools", { on, theme: document.documentElement.dataset.theme });
   }
-  const toggleDevtools = () => { const t = active(); if (t.frame) setDevtools(t, !devtoolsOpen(t)); };
+  const toggleDevtools = () => { const t = active(); if (t.frame) setDevtools(t, !t.devtools); };
   function markTools() {
     const dev = !!active()?.devtools, mon = perf.on;
     $("devBtn").classList.toggle("on", dev);
@@ -849,7 +741,7 @@
       perf.fps.push((perf.frames * 1000) / (now - perf.last));
       if (perf.fps.length > 60) perf.fps.shift(); // 60 samples × 0.5s = the last 30 seconds
       perf.frames = 0; perf.last = now;
-      if (document.body.classList.contains("browsing")) drawPerf();
+      if (document.body.classList.contains("browsing")) { post(active(), "stats"); drawPerf(); }
     }
     perf.raf = requestAnimationFrame(perfTick);
   }
@@ -870,15 +762,13 @@
     const rows = [["fps", fps == null ? "—" : Math.round(fps), fps != null && fps < 40]];
     rows.push(["long tasks", perf.long.length ? perf.long.length + " · " + Math.round(Math.max(...perf.long.map(([, d]) => d))) + "ms" : "0", perf.long.length > 2]);
     if (performance.memory) rows.push(["js heap", fmtBytes(performance.memory.usedJSHeapSize), false]);
-    try {
-      const w = active().frame.contentWindow, d = active().frame.contentDocument;
-      rows.push(["dom nodes", d.getElementsByTagName("*").length.toLocaleString(), false]);
-      const res = w.performance.getEntriesByType("resource");
-      const bytes = res.reduce((n, r) => n + (r.encodedBodySize || 0), 0);
-      rows.push(["requests", res.length + (bytes ? " · " + fmtBytes(bytes) : ""), false]);
-      const nav = w.performance.getEntriesByType("navigation")[0];
-      rows.push(["page load", nav?.loadEventEnd ? (nav.loadEventEnd / 1000).toFixed(2) + "s" : "loading…", nav?.loadEventEnd > 5000]);
-    } catch {}
+    // The site's numbers come from its frame (asked for on each tick, so these are half a second old).
+    const st = active().stats;
+    if (st) {
+      rows.push(["dom nodes", st.nodes.toLocaleString(), false]);
+      rows.push(["requests", st.requests + (st.bytes ? " · " + fmtBytes(st.bytes) : ""), false]);
+      rows.push(["page load", st.load ? (st.load / 1000).toFixed(2) + "s" : "loading…", st.load > 5000]);
+    }
     rows.push(["server ping", perf.ping == null ? "—" : Math.round(perf.ping) + "ms", perf.ping > 300]);
     rows.push(["engine", engineName() + " · " + connName(), false]);
     $("perfStats").replaceChildren(...rows.flatMap(([k, v, warn]) => {
@@ -970,11 +860,11 @@
   /* Settings shown as one row each: name, then ‹ value › arrows to cycle. */
   const SETTINGS = [
     { name: "theme", options: ["dark", "light", "auto"], get: () => store.theme, set: (v) => { store.theme = v; } },
-    { name: "engine", options: Object.keys(ENGINES), get: engineName,
+    { name: "engine", options: ENGINES, get: engineName,
       note: (v) => (v === "scramjet" ? "newer, handles more sites" : "older fallback"),
       set: (v) => { localStorage.setItem("relay.engine", v); reopen(); } },
-    { name: "connection", options: Object.keys(CONNECTIONS), get: connName, note: () => "over wisp",
-      set: async (v) => { localStorage.setItem("relay.conn", v); await useConnection(); reopen(); } },
+    { name: "connection", options: CONNECTIONS, get: connName, note: () => "over wisp",
+      set: (v) => { localStorage.setItem("relay.conn", v); reopen(); } },
   ];
   async function cycle(st, dir) {
     const o = st.options, i = o.indexOf(st.get());
@@ -1114,14 +1004,57 @@
     const el = e.target.closest("[data-tab]");
     if (e.button === 1 && el) closeTab(+el.dataset.tab);
   });
-  const win = () => active().frame?.contentWindow;
-  $("back").onclick = () => win()?.history.back();
-  $("fwd").onclick = () => win()?.history.forward();
-  $("reload").onclick = () => { if (!win()) return; progress(true); active().loading = true; renderTabs(); win().location.reload(); };
+  $("back").onclick = () => post(active(), "back");
+  $("fwd").onclick = () => post(active(), "forward");
+  $("reload").onclick = () => {
+    const t = active();
+    if (!t.frame) return;
+    progress(true); t.loading = true; renderTabs();
+    if (t.ready) post(t, "reload"); else load(t, t.url, true);
+  };
+
+  /* ── messages from tabs ──
+   * Only from the proxy origin, and only from one of our tabs' frames. A site in a tab shares
+   * that origin, so treat what's in these as untrusted text: titles and addresses, nothing more. */
+  addEventListener("message", (e) => {
+    const m = e.data;
+    if (typeof m?.relay !== "string" || !PROXY || e.origin !== PROXY) return;
+    const t = tabs.find((x) => x.frame && x.frame.contentWindow === e.source);
+    if (!t) return;
+    const text = (v) => (typeof v === "string" ? v.slice(0, 300) : "");
+    switch (m.relay) {
+      case "ready":
+        t.ready = true;
+        if (t.devtools) setDevtools(t, true);
+        break;
+      case "loaded": frameLoaded(t, m.url, m.title); break;
+      case "title":
+        if (!text(m.title) || text(m.title) === t.title) break;
+        t.title = text(m.title);
+        renderTabs(); saveTabs();
+        if (t === active()) document.title = tabLabel(t) + " · relay";
+        break;
+      case "key": // Relay's shortcuts, pressed while the site had focus
+        if (t === active() && /^(Key[KTWIP]|Digit[1-9])$/.test(m.code))
+          onKey({ key: m.code === "KeyK" ? "k" : "", code: m.code, metaKey: !!m.mod, ctrlKey: false, altKey: !!m.alt,
+            target: document.body, preventDefault() {}, stopPropagation() {} });
+        break;
+      case "devtools": t.devtools = !!m.open; markTools(); break;
+      case "stats":
+        t.stats = m.stats && ["nodes", "requests", "bytes", "load"].every((k) => typeof m.stats[k] === "number") ? m.stats : null;
+        break;
+      case "conn": if (CONNECTIONS.includes(m.name)) localStorage.setItem("relay.conn", m.name); break;
+      case "status": if (t === active()) setStatus(text(m.message)); break;
+      case "error":
+        toast(text(m.message));
+        if (m.fatal && t === active()) setStatus(text(m.message), true);
+        break;
+    }
+  });
 
   /* ── ads ──
-   * Ad code never runs in this page. Proxied sites share this page's origin, so a script here
-   * could read them (logged-in sessions included). Each slot instead loads its own page from
+   * Banner ad code doesn't run in this page (only the popunder does, see SHELL_ADS, and only when
+   * sites run on their own origin). Each slot instead loads its own page from
    * /ads/ in a sandboxed frame without allow-same-origin: the ad runs in an opaque origin, can
    * open clicks in a new tab, and can't navigate Relay or read anything of it. Slots load only
    * once they're on screen, so the hidden one of each pair never loads. */

@@ -63,17 +63,40 @@ function resolveFile(urlPath) {
   return null;
 }
 
+// Relay's interface (the "shell") and proxied sites (the "proxy") run on separate origins: see
+// public/origins.js. On go.<domain>, the proxy, the interface's address goes back to <domain>.
+const hostOf = (req) => String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
+const protoOf = (req) => (String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() || "http");
+// Who may put frame.html (a proxied tab) inside their page: only Relay's interface.
+function frameAncestors(req) {
+  const host = hostOf(req);
+  const name = host.replace(/:\d+$/, "");
+  if (name === "localhost" || name === "127.0.0.1") return "'self' http://localhost:* http://127.0.0.1:*";
+  if (!host.startsWith("go.")) return "'self'";
+  const base = host.slice(3), proto = protoOf(req);
+  return `'self' ${proto}://${base} ${proto}://www.${base}`;
+}
+
 const server = http.createServer((req, res) => {
   const { pathname } = new URL(req.url, "http://x");
+  const host = hostOf(req);
+  if (host.startsWith("go.") && (pathname === "/" || pathname === "/index.html")) {
+    res.writeHead(302, { location: protoOf(req) + "://" + host.slice(3) + "/" });
+    return res.end();
+  }
   const file = resolveFile(pathname);
   if (!file) {
     res.writeHead(404, { "content-type": "text/plain" });
     return res.end("Not found");
   }
-  res.writeHead(200, {
+  const headers = {
     "content-type": TYPES[path.extname(file)] || "application/octet-stream",
     "cache-control": "no-cache",
-  });
+  };
+  // The interface checks that the proxy origin answers by reading this file from it.
+  if (pathname === "/origins.js") headers["access-control-allow-origin"] = "*";
+  if (pathname === "/frame.html") headers["content-security-policy"] = "frame-ancestors " + frameAncestors(req);
+  res.writeHead(200, headers);
   fs.createReadStream(file).pipe(res);
 });
 

@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>relay</title>
+<!-- One proxied tab. This page lives on the proxy origin (go.<domain>), inside Relay's interface
+     (the shell, on the main domain). It runs the engines and shows the site in its own frame. The
+     shell talks to it only through the messages below; it can't reach into this origin. -->
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; }
+  iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+</style>
+<script src="/origins.js"></script>
+<script>
+  // Opened on its own (not inside Relay): go to Relay instead.
+  if (window.top === window) location.replace(RELAY_ORIGINS.shell + "/" + location.hash);
+</script>
+<script src="/baremux/index.js"></script>
+<script src="/uv/uv.bundle.js"></script>
+<script src="/uv/uv.config.js"></script>
+<script src="/scram/scramjet.all.js"></script>
+</head>
+<body>
+<script>
+  /* ── messages ──
+   * shell -> frame: navigate {url}, back, forward, reload, devtools {on, theme}, stats
+   * frame -> shell: ready, loaded {url, title}, title {title}, key {code, mod, alt},
+   *                 devtools {open}, stats {...}, conn {name}, error {message, fatal}
+   * Only the shell's origins may send commands, and replies go only to the shell. No command
+   * returns anything from the site's page beyond its address, title and size stats. */
+  const O = RELAY_ORIGINS;
+  let shellOrigin = null; // the shell that loaded us, once it has said something
+  const parentOrigin = (() => {
+    // Chrome and Safari tell us who framed us; take the first shell origin as a fallback.
+    const a = location.ancestorOrigins?.[0];
+    return a && O.shells.includes(a) ? a : null;
+  })();
+  function send(type, data = {}) {
+    const to = shellOrigin || parentOrigin;
+    if (to) parent.postMessage({ relay: type, ...data }, to);
+    else for (const o of O.shells) parent.postMessage({ relay: type, ...data }, o); // only a shell receives it
+  }
+
+  const params = new URLSearchParams(location.search);
+  const uvCfg = __uv$config;
+  const ENGINES = {
+    scramjet: {
+      prefix: "/scramjet/",
+      encode: (url) => sj.encodeUrl(url),
+      decode: (href) => sj.decodeUrl(href),
+    },
+    ultraviolet: {
+      prefix: uvCfg.prefix,
+      encode: (url) => uvCfg.prefix + uvCfg.encodeUrl(url),
+      decode: (href) => uvCfg.decodeUrl(new URL(href).pathname.slice(uvCfg.prefix.length) + new URL(href).search),
+    },
+  };
+  const wispUrl = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/wisp/";
+  const CONNECTIONS = {
+    epoxy: ["/epoxy/index.mjs", [{ wisp: wispUrl }]],
+    libcurl: ["/libcurl/index.mjs", [{ websocket: wispUrl }]],
+  };
+  const engine = ENGINES[params.get("engine")] ? params.get("engine") : "scramjet";
+  let connection = CONNECTIONS[params.get("conn")] ? params.get("conn") : "epoxy";
+
+  const { ScramjetController } = $scramjetLoadController();
+  const sj = new ScramjetController({
+    files: { wasm: "/scram/scramjet.wasm.wasm", all: "/scram/scramjet.all.js", sync: "/scram/scramjet.sync.js" },
+  });
+  const conn = new BareMux.BareMuxConnection("/baremux/worker.js");
+  async function useConnection() {
+    try {
+      await conn.setTransport(...CONNECTIONS[connection]);
+    } catch (e) {
+      if (connection === "epoxy") throw e;
+      console.warn("relay: " + connection + " failed, falling back to epoxy", e);
+      connection = "epoxy";
+      send("conn", { name: "epoxy" });
+      send("error", { message: "that connection didn't load, so relay switched back to epoxy." });
+      await conn.setTransport(...CONNECTIONS.epoxy);
+    }
+  }
+
+  // Scramjet keeps its settings in an IndexedDB called "$scramjet" (version 1) and only creates
+  // its tables when the database is first made. If this origin already has a "$scramjet" that's
+  // missing tables (e.g. left by another Scramjet build on the same localhost port), every
+  // proxied page fails. So before anything opens it, check it and delete it if it's incomplete.
+  const SJ_DB = "$scramjet";
+  const SJ_STORES = ["config", "cookies", "publicSuffixList", "redirectTrackers", "referrerPolicies"];
+  const idbReq = (req) => new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
+  async function repairScramjetDb() {
+    if (!indexedDB.databases) return;
+    const exists = (await indexedDB.databases()).some((d) => d.name === SJ_DB);
+    if (!exists) return; // opening it here would create an empty one, which is the very problem
+    const db = await idbReq(indexedDB.open(SJ_DB));
+    const ok = SJ_STORES.every((s) => db.objectStoreNames.contains(s));
+    db.close();
+    if (ok) return;
+    console.warn("relay: Scramjet's database is incomplete, resetting it");
+    await resetScramjetDb();
+  }
+  // Delete "$scramjet" so Scramjet can rebuild it. The service worker holds it open, which blocks
+  // the delete, and it stays alive while it controls this page: so unregister it, reload once
+  // without it, then delete.
+  async function resetScramjetDb() {
+    send("status", { message: "resetting relay's storage…" });
+    for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+    if (navigator.serviceWorker.controller && !sessionStorage.getItem("relay.reset")) {
+      sessionStorage.setItem("relay.reset", "1");
+      location.reload();
+      return new Promise(() => {}); // the reload takes over
+    }
+    sessionStorage.removeItem("relay.reset");
+    await new Promise((res, rej) => {
+      const req = indexedDB.deleteDatabase(SJ_DB);
+      req.onsuccess = () => res();
+      req.onerror = () => rej(req.error);
+      // Something still has it open: the old worker shuts down on its own within about 30s.
+      req.onblocked = () => send("status", { message: "resetting relay's storage… this can take up to 30 seconds." });
+    });
+    send("status", { message: "" });
+  }
+  async function initScramjet() {
+    try {
+      await sj.init();
+    } catch (e) {
+      if (!/object store|IDBDatabase|NotFoundError/i.test(String(e))) throw e;
+      console.warn("relay: Scramjet couldn't start, resetting its database", e);
+      await resetScramjetDb();
+      await sj.init();
+    }
+  }
+  const ready = (async () => {
+    if (!("serviceWorker" in navigator)) throw new Error("this browser doesn't support service workers.");
+    await repairScramjetDb();
+    // The page must create Scramjet's database (with all its tables) before the service worker
+    // starts: the worker opens it on startup and would otherwise create it with only some tables.
+    await initScramjet();
+    await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    await navigator.serviceWorker.ready;
+    await useConnection();
+  })();
+
+  /* ── the site's frame ── */
+  let site = null;   // the <iframe> showing the proxied site
+  let current = { url: "", title: "" };
+  let wantDevtools = false, theme = "dark";
+  let siteReady = false; // the site has finished loading at least its first page
+
+  async function navigate(url) {
+    current = { url, title: "" };
+    siteReady = false;
+    try { await ready; } catch (e) { send("error", { message: "relay couldn't start: " + e.message, fatal: true }); return; }
+    const src = ENGINES[engine].encode(url);
+    if (site) { site.src = src; return; }
+    site = document.createElement("iframe");
+    site.title = "browsing";
+    site.src = src; // set before it's in the page, so it doesn't fire a load for about:blank
+    site.addEventListener("load", siteLoaded);
+    // Mark it as Scramjet's frame. Scramjet looks for that mark by walking up the parent frames,
+    // and this page isn't the top one (the shell is, on another origin), so without it pages throw.
+    sj.createFrame(site);
+    document.body.append(site);
+  }
+  function siteLoaded() {
+    siteReady = true;
+    try {
+      const loc = site.contentWindow.location;
+      const eng = Object.values(ENGINES).find((e) => loc.pathname.startsWith(e.prefix));
+      if (eng) current = { url: eng.decode(loc.href), title: site.contentDocument.title };
+      // Relay's shortcuts keep working while focus is inside the site.
+      site.contentWindow.addEventListener("keydown", forwardKey, true);
+    } catch {}
+    send("loaded", current);
+    if (wantDevtools) setDevtools(true);
+  }
+  // Sites change their titles after loading (and single-page apps change pages without a load),
+  // so check now and then. Devtools can also be closed with Eruda's own ×.
+  let devOpen = false;
+  setInterval(() => {
+    try {
+      const title = site?.contentDocument?.title;
+      if (title && title !== current.title) { current.title = title; send("title", { title }); }
+    } catch {}
+    // Only a page that has Eruda can say it was closed: a page that's still loading has none yet.
+    let eruda;
+    try { eruda = site?.contentWindow?.eruda; } catch {}
+    const open = !!eruda?._devTools?._isShow;
+    if (eruda && open !== devOpen) { devOpen = open; if (!open) wantDevtools = false; send("devtools", { open }); }
+  }, 1000);
+
+  // Pass on Relay's own shortcuts, and nothing else: every other key stays on this origin.
+  function forwardKey(e) {
+    const mod = e.metaKey || e.ctrlKey;
+    const isPalette = mod && !e.altKey && e.key.toLowerCase() === "k";
+    const isTabKey = e.altKey && !e.metaKey && !e.ctrlKey && /^(Key[TWIP]|Digit[1-9])$/.test(e.code);
+    if (!isPalette && !isTabKey) return;
+    e.preventDefault(); e.stopPropagation();
+    send("key", isPalette ? { code: "KeyK", mod: true, alt: false } : { code: e.code, mod: false, alt: true });
+  }
+  addEventListener("keydown", forwardKey, true);
+
+  /* ── devtools ──
+   * A web page can't open the browser's own DevTools, so Relay injects Eruda (console, elements,
+   * network, storage) into the site's frame. It comes back after the site navigates. */
+  let erudaSrc;
+  async function injectEruda() {
+    const w = site?.contentWindow, d = site?.contentDocument;
+    if (!w || !d?.documentElement) throw new Error("this page isn't ready yet");
+    if (!w.eruda) {
+      erudaSrc ??= fetch("/eruda/eruda.js").then((r) => { if (!r.ok) throw new Error(r.status === 404 ? "the server needs a restart to serve them" : "the server answered " + r.status); return r.text(); })
+        .catch((e) => { erudaSrc = null; throw e; }); // so a later try can succeed
+      const code = await erudaSrc;
+      // Use this page's own copies of these DOM methods: the proxy wraps the frame's versions, and
+      // Eruda must run as-is. The wrapper hides any module loader the site has, so Eruda sets window.eruda.
+      const s = Document.prototype.createElement.call(d, "script");
+      Object.getOwnPropertyDescriptor(Node.prototype, "textContent").set.call(s, "(function(define,module,exports){" + code + "\n}).call(self);");
+      Node.prototype.appendChild.call(d.head || d.documentElement, s);
+      if (!w.eruda) throw new Error("devtools couldn't start on this page");
+      w.eruda.init({
+        useShadowDom: true,
+        // No "sources": it re-downloads files by their proxied address, which fails behind the proxy.
+        tool: ["console", "elements", "network", "resources", "info", "snippets"],
+        defaults: { theme: theme === "dark" ? "AMOLED" : "Light", displaySize: 45, transparency: 1 },
+      });
+      try { w.eruda._entryBtn.hide(); } catch {} // Relay's bar button replaces Eruda's floating gear
+      fixErudaConsole(w);
+    }
+    return w.eruda;
+  }
+  // Make Eruda's console behave like the site's own console.
+  function fixErudaConsole(w) {
+    const logger = w.eruda.get("console")?._logger;
+    if (logger) {
+      // Typed code has to go through the proxy's rewriter, like the site's own scripts do. Without
+      // it, location, cookies and fetch() talk to Relay instead of the site.
+      const rewrite = (code) => {
+        if (typeof w.$scramjet$rewrite === "function") return w.$scramjet$rewrite(code);
+        if (typeof w.__uv?.rewriteJS === "function") return w.__uv.rewriteJS(code);
+        return code;
+      };
+      logger.evalJs = function (code) {
+        // Run "{a: 1}" as an object, not a block, like DevTools does. Check it parses first, so the
+        // code runs once (Eruda's own version runs it twice if it throws).
+        let wrapped = true;
+        try { new w.Function("return (" + code + "\n)"); } catch { wrapped = false; }
+        this.injectGlobal();
+        try {
+          const result = (0, w.eval)(rewrite(wrapped ? "(" + code + "\n)" : code));
+          this.setGlobal("$_", result);
+          return result;
+        } finally { this.clearGlobal(); }
+      };
+    }
+    // Enter runs the code; Shift+Enter adds a new line.
+    const root = w.document.getElementById("eruda")?.shadowRoot;
+    root?.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.shiftKey || e.isComposing || !e.target.closest?.(".eruda-js-input")) return;
+      e.preventDefault();
+      root.querySelector(".eruda-execute")?.click();
+    }, true);
+  }
+  const devtoolsOpen = () => { try { return !!site?.contentWindow?.eruda?._devTools?._isShow; } catch { return false; } };
+  async function setDevtools(on) {
+    wantDevtools = on;
+    if (!siteReady) return; // applied once the site loads
+    try {
+      if (on) (await injectEruda()).show();
+      else site?.contentWindow?.eruda?.hide();
+    } catch (e) {
+      console.warn("relay devtools:", e);
+      wantDevtools = false;
+      send("error", { message: "devtools didn't open: " + e.message });
+    }
+    devOpen = devtoolsOpen();
+    send("devtools", { open: devOpen });
+  }
+
+  /* ── stats for the performance monitor: sizes and timings only ── */
+  function stats() {
+    try {
+      const w = site.contentWindow, d = site.contentDocument;
+      const res = w.performance.getEntriesByType("resource");
+      const nav = w.performance.getEntriesByType("navigation")[0];
+      return {
+        nodes: d.getElementsByTagName("*").length,
+        requests: res.length,
+        bytes: res.reduce((n, r) => n + (r.encodedBodySize || 0), 0),
+        load: nav?.loadEventEnd || 0,
+      };
+    } catch { return null; }
+  }
+
+  addEventListener("message", (e) => {
+    if (e.source !== parent || !O.shells.includes(e.origin) || typeof e.data?.relay !== "string") return;
+    shellOrigin = e.origin;
+    const m = e.data;
+    const w = site?.contentWindow;
+    switch (m.relay) {
+      case "navigate": if (typeof m.url === "string") navigate(m.url); break;
+      case "back": w?.history.back(); break;
+      case "forward": w?.history.forward(); break;
+      case "reload": w?.location.reload(); break;
+      case "devtools": if (m.theme) theme = m.theme; setDevtools(!!m.on); break;
+      case "stats": send("stats", { stats: stats() }); break;
+    }
+  });
+
+  ready.catch((e) => send("error", { message: "relay couldn't start: " + e.message, fatal: true }));
+  // The first site comes in the address after #, so it can start loading before the shell has
+  // said anything. Then take it out of this page's address.
+  const first = location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : "";
+  history.replaceState(null, "", location.pathname + location.search);
+  send("ready");
+  if (first) navigate(first);
+</script>
+</body>
+</html>

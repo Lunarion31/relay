@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fff" media="(prefers-color-scheme: light)">
 <title>relay</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/brand/favicon-32.png" sizes="32x32" type="image/png">
@@ -16,11 +18,11 @@
   })();
 </script>
 <style>
-  /* ── palette: one warm gray family per theme, one accent ── */
+  /* ── palette: one warm gray family per theme, one accent. Dark is jet black. ── */
   html[data-theme="dark"] {
-    --bg: #0d0d0d; --surface: #151515; --surface-2: #1c1c1c;
+    --bg: #000; --surface: #0b0b0b; --surface-2: #141414;
     --ink: #ecebe8; --ink-2: #9a9a96; --ink-3: #74746f;
-    --line: #222; --line-2: #333; --hover: rgba(255,255,255,.04);
+    --line: #1a1a1a; --line-2: #2a2a2a; --hover: rgba(255,255,255,.05);
     --accent: #ff6b3d; --shadow: 0 18px 50px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.04);
     color-scheme: dark;
   }
@@ -223,6 +225,7 @@
   /* ── ⌘K palette ── */
   .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; z-index: 10; }
   .scrim.open { display: block; }
+  html[data-theme="dark"] .scrim { background: rgba(0,0,0,.6); } /* a lighter dim doesn't show on black */
   .pal {
     position: absolute; top: 14vh; left: 50%; transform: translateX(-50%);
     width: min(620px, calc(100vw - 24px)); background: var(--surface); border: 1px solid var(--line-2);
@@ -734,7 +737,7 @@
         useShadowDom: true,
         // No "sources": it re-downloads files by their proxied address, which fails behind the proxy.
         tool: ["console", "elements", "network", "resources", "info", "snippets"],
-        defaults: { theme: document.documentElement.dataset.theme === "dark" ? "Dark" : "Light", displaySize: 45, transparency: 1 },
+        defaults: { theme: document.documentElement.dataset.theme === "dark" ? "AMOLED" : "Light", displaySize: 45, transparency: 1 },
       });
       try { w.eruda._entryBtn.hide(); } catch {} // Relay's bar button replaces Eruda's floating gear
       fixErudaConsole(w);

@@ -1,0 +1,1120 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>relay</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/brand/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
+<script>
+  // Set the theme before first paint so there's no flash.
+  (() => {
+    const t = localStorage.getItem("relay.theme") || "dark";
+    const dark = t === "auto" ? matchMedia("(prefers-color-scheme: dark)").matches : t === "dark";
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  })();
+</script>
+<style>
+  /* ── palette: one warm gray family per theme, one accent ── */
+  html[data-theme="dark"] {
+    --bg: #0d0d0d; --surface: #151515; --surface-2: #1c1c1c;
+    --ink: #ecebe8; --ink-2: #9a9a96; --ink-3: #74746f;
+    --line: #222; --line-2: #333; --hover: rgba(255,255,255,.04);
+    --accent: #ff6b3d; --shadow: 0 18px 50px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.04);
+    color-scheme: dark;
+  }
+  html[data-theme="light"] {
+    --bg: #fff; --surface: #fff; --surface-2: #f2f2ef;
+    --ink: #151514; --ink-2: #62615c; --ink-3: #8a8983;
+    --line: #e9e8e4; --line-2: #d9d8d3; --hover: rgba(21,21,20,.045);
+    --accent: #f2541b; --shadow: 0 18px 50px rgba(17,17,17,.12), 0 2px 8px rgba(17,17,17,.05);
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a, button { color: inherit; font: inherit; }
+  button { background: none; border: 0; padding: 0; cursor: pointer; }
+  .w { /* a word that acts like a button */
+    color: var(--ink-2); text-decoration: none; cursor: pointer; transition: color .12s;
+  }
+  .w:hover, .w:focus-visible { color: var(--ink); outline: 0; }
+  kbd { font: 13px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink-3); }
+  .mark { display: inline-flex; align-items: center; gap: 9px; font-weight: 600; letter-spacing: -.01em; color: var(--ink); text-decoration: none; }
+  /* The logo: the orange dot with one ring of signal going out from it. */
+  .mark svg { width: 22px; height: 22px; flex: none; overflow: visible; }
+  .mark .ring { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; }
+  .mark .dot, .mark .halo { fill: var(--accent); }
+  /* A soft orange halo that breathes out of the dot and fades. */
+  .mark .halo { transform-box: fill-box; transform-origin: center; animation: pulse 2.8s ease-in-out infinite; }
+  @keyframes pulse {
+    0%   { transform: scale(1); opacity: .45; }
+    70%  { transform: scale(2.6); opacity: 0; }
+    100% { transform: scale(2.6); opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .mark .halo { animation: none; opacity: 0; } }
+
+  /* ── tabs: a hairline strip across the top, shown once there's something to switch between ── */
+  body { --strip: 0px; }
+  body.tabbed { --strip: 37px; }
+  .tabs {
+    display: none; height: 37px; flex: none; align-items: stretch; padding: 0 6px;
+    border-bottom: 1px solid var(--line); font-size: 13px; overflow-x: auto; scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  body.tabbed .tabs { display: flex; }
+  #tabList { display: flex; min-width: 0; flex: 0 1 auto; }
+  .tab {
+    position: relative; display: flex; align-items: center; gap: 6px; width: 200px; flex: 0 1 auto; min-width: 72px;
+    padding: 0 6px 0 12px; color: var(--ink-3); cursor: pointer; user-select: none; transition: color .12s, background .12s;
+  }
+  .tab + .tab::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 1px; background: var(--line); }
+  .tab:hover { color: var(--ink-2); background: var(--hover); }
+  .tab.cur { color: var(--ink); }
+  .tab.cur::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
+  .tab .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tab.loading .t::before {
+    content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; margin-right: 7px;
+    vertical-align: middle; background: var(--accent); animation: blink 1s ease-in-out infinite alternate;
+  }
+  @keyframes blink { from { opacity: .25; } }
+  .tab .x {
+    width: 20px; height: 20px; flex: none; border-radius: 5px; display: grid; place-items: center;
+    color: var(--ink-3); font-size: 15px; line-height: 1; opacity: 0; transition: opacity .12s, background .12s, color .12s;
+  }
+  .tab:hover .x, .tab.cur .x, .tab .x:focus-visible { opacity: 1; }
+  .tab .x:hover { background: var(--line); color: var(--ink); }
+  .tab-new {
+    width: 30px; height: 26px; margin: auto 2px; flex: none; border-radius: 7px; display: grid; place-items: center;
+    color: var(--ink-3); font-size: 18px; line-height: 1; transition: background .12s, color .12s;
+  }
+  .tab-new:hover { background: var(--hover); color: var(--ink); }
+
+  /* ── home: a text rail beside one column ── */
+  #home { min-height: calc(100% - var(--strip)); display: grid; grid-template-columns: 240px minmax(0, 1fr); }
+  .rail { padding: 36px 28px; display: flex; flex-direction: column; gap: 40px; position: sticky; top: 0; height: calc(100vh - var(--strip)); }
+  .rail nav { display: flex; flex-direction: column; gap: 6px; }
+  .rail nav .w { display: flex; justify-content: space-between; align-items: baseline; width: 100%; padding: 3px 0; font-size: 16px; text-align: left; }
+  .col { width: min(640px, 100%); padding: 18vh 16px 60px; margin: 0 auto 0 8vw; }
+  h1 { font-size: clamp(40px, 6vw, 68px); line-height: 1; letter-spacing: -.045em; font-weight: 700; margin: 0 0 40px; }
+  .sub { color: var(--ink-2); font-size: 18px; margin: 0 0 44px; }
+  .field {
+    display: flex; align-items: center; gap: 14px; padding: 0 0 12px;
+    border-bottom: 1px solid var(--line-2); transition: border-color .15s;
+  }
+  .field:focus-within { border-color: var(--ink); }
+  .field input {
+    flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--ink);
+    font: inherit; font-size: 20px; letter-spacing: -.01em;
+  }
+  .field input::placeholder { color: var(--ink-3); }
+  .hint { color: var(--ink-3); font-size: 13px; margin-top: 12px; display: flex; gap: 18px; }
+  .err { color: var(--accent); font-size: 14px; min-height: 1.5em; margin-top: 10px; }
+  .label { color: var(--ink-3); font-size: 13px; margin: 48px 0 6px; }
+  .rows { border-top: 1px solid var(--line); }
+  .rows .w {
+    display: flex; justify-content: space-between; gap: 16px; padding: 11px 0;
+    border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden;
+  }
+  .rows .w span:last-child { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
+  .rows .empty { color: var(--ink-3); padding: 11px 0; border-bottom: 1px solid var(--line); }
+  .rail .cats .w.cur { color: var(--ink); }
+  .rail .cats .w.cur span:first-child::after { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); margin-left: 8px; vertical-align: middle; }
+  .ad-lg {
+    margin-top: 56px; height: 90px; max-width: 728px; border: 1px solid var(--line);
+    display: grid; place-items: center; color: var(--ink-3); font-size: 12px; letter-spacing: .02em;
+  }
+  @media (max-width: 760px) {
+    #home { grid-template-columns: 1fr; }
+    .rail { position: static; height: auto; flex-direction: row; justify-content: space-between; align-items: center; padding: 20px 16px; }
+    .rail { flex-wrap: wrap; gap: 14px 18px; }
+    .rail nav { flex-direction: row; gap: 18px; }
+    .rail nav .w { width: auto; }
+    .rail .cats { order: 3; width: 100%; }
+    .rail nav .w kbd { display: none; }
+    .col { margin: 0 auto; padding-top: 10vh; }
+  }
+
+  /* ── browsing: one hairline bar of words ── */
+  #browse { display: none; flex: 1; min-height: 0; flex-direction: column; }
+  body.browsing { display: flex; flex-direction: column; overflow: hidden; }
+  body.browsing #home { display: none; }
+  body.browsing #browse { display: flex; }
+  .bar {
+    display: flex; align-items: center; gap: 14px; height: 52px; padding: 0 14px 0 18px;
+    border-bottom: 1px solid var(--line); font-size: 14px; flex: none;
+  }
+  .bar .mark { margin-right: 6px; }
+  .bar .nav { display: flex; gap: 2px; }
+  .ib { /* icon button */
+    width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center;
+    color: var(--ink-2); transition: background .12s, color .12s, transform .08s;
+  }
+  .ib:hover { background: var(--hover); color: var(--ink); }
+  .ib:active { transform: scale(.92); }
+  .ib:focus-visible { outline: 1px solid var(--line-2); }
+  .ib svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .ib.k { width: auto; padding: 0 4px; }
+  .ib.spin svg { animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  /* The address bar: a quiet pill with a lock, host bright, path dim. */
+  .bar form { flex: 1; min-width: 0; display: flex; justify-content: center; }
+  .addr {
+    position: relative; width: min(560px, 100%); height: 34px; display: flex; align-items: center; gap: 8px;
+    padding: 0 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid transparent;
+    transition: border-color .15s, background .15s;
+  }
+  .addr:hover { border-color: var(--line-2); }
+  .addr:focus-within { border-color: var(--line-2); background: var(--surface); }
+  .addr svg { width: 13px; height: 13px; flex: none; stroke: var(--ink-3); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .addr input {
+    flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: transparent; caret-color: var(--ink);
+    font: inherit; font-size: 14px;
+  }
+  .addr input:focus { color: var(--ink); }
+  .addr .pretty {
+    position: absolute; left: 35px; right: 14px; pointer-events: none; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; color: var(--ink-3);
+  }
+  .addr .pretty b { color: var(--ink); font-weight: 500; }
+  .addr input:focus + .pretty { display: none; }
+  .k kbd { border: 1px solid var(--line-2); border-radius: 5px; padding: 3px 6px; font-size: 12px; }
+  .ad-sm {
+    width: 234px; height: 32px; border: 1px solid var(--line); border-radius: 8px; display: grid; place-items: center;
+    color: var(--ink-3); font-size: 11px; flex: none;
+  }
+  @media (max-width: 760px) { .ad-sm, .bar .k, .bar .mark span { display: none; } .bar { gap: 8px; padding: 0 10px; } }
+  .progress { height: 1px; background: var(--accent); width: 0; opacity: 0; flex: none; margin-top: -1px; }
+  .progress.on { opacity: 1; width: 70%; transition: width 6s cubic-bezier(.1,.6,.3,1); }
+  .progress.done { opacity: 0; width: 100%; transition: width .2s, opacity .4s .2s; }
+  /* Every tab keeps its own iframe alive; only the current one is visible. */
+  #stage { flex: 1; min-height: 0; position: relative; }
+  #stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; visibility: hidden; }
+  #stage iframe.on { visibility: visible; }
+  .ib.on { color: var(--accent); }
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 20; max-width: calc(100vw - 32px);
+    padding: 10px 16px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line-2); box-shadow: var(--shadow);
+    font-size: 13px; color: var(--ink); opacity: 0; pointer-events: none; transition: opacity .2s;
+  }
+  .toast.on { opacity: 1; }
+
+  /* ── performance monitor: a small floating card over the site ── */
+  .perf {
+    position: absolute; top: 12px; right: 12px; z-index: 5; width: 232px; padding: 12px 14px 10px;
+    background: var(--surface); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: var(--shadow);
+    font-size: 12px; color: var(--ink-2);
+  }
+  .perf[hidden] { display: none; }
+  .perf-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; color: var(--ink); }
+  .perf-head .x { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; color: var(--ink-3); font-size: 15px; line-height: 1; }
+  .perf-head .x:hover { background: var(--hover); color: var(--ink); }
+  .perf canvas { display: block; width: 100%; height: 40px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+  .perf dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; }
+  .perf dt { color: var(--ink-3); }
+  .perf dd { margin: 0; text-align: right; font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); }
+  .perf dd.warn { color: var(--accent); }
+
+  /* ── ⌘K palette ── */
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; z-index: 10; }
+  .scrim.open { display: block; }
+  .pal {
+    position: absolute; top: 14vh; left: 50%; transform: translateX(-50%);
+    width: min(620px, calc(100vw - 24px)); background: var(--surface); border: 1px solid var(--line-2);
+    border-radius: 12px; box-shadow: var(--shadow); overflow: hidden;
+  }
+  .pal-head { display: flex; align-items: center; gap: 14px; padding: 16px 18px; border-bottom: 1px solid var(--line); }
+  .pal-head kbd { border: 1px solid var(--line-2); border-radius: 5px; padding: 4px 6px; }
+  .pal-head input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--ink); font: inherit; font-size: 17px; }
+  .pal-head input::placeholder { color: var(--ink-3); }
+  .pal-list { max-height: 52vh; overflow-y: auto; overscroll-behavior: contain; padding: 6px 0 10px; }
+  .pal-group { color: var(--ink-3); font-size: 13px; padding: 12px 18px 4px; }
+  .pal-item {
+    display: flex; align-items: center; gap: 12px; padding: 8px 18px; cursor: pointer; white-space: nowrap;
+  }
+  .pal-item .t { overflow: hidden; text-overflow: ellipsis; }
+  .pal-item .d { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; flex: 1; }
+  .pal-item .on { color: var(--accent); }
+  .pal-item kbd { visibility: hidden; margin-left: auto; }
+  .pal-item.sel { background: var(--hover); }
+  .pal-item.sel kbd { visibility: visible; }
+  .pal-item u { text-decoration: none; border-bottom: 1px solid var(--ink-3); }
+  .pick { margin-left: auto; display: flex; align-items: center; gap: 2px; flex: none; }
+  .pick .val { min-width: 92px; text-align: center; color: var(--accent); }
+  .arr {
+    width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center;
+    color: var(--ink-3); font-size: 18px; line-height: 1; transition: background .12s, color .12s, transform .08s;
+  }
+  .arr:hover { background: var(--line); color: var(--ink); }
+  .arr:active { transform: scale(.9); }
+  .pal-foot { border-top: 1px solid var(--line); padding: 10px 18px; color: var(--ink-3); font-size: 12px; display: flex; gap: 18px; }
+</style>
+</head>
+<body>
+
+<div class="tabs" id="tabs" role="tablist" aria-label="tabs">
+  <div id="tabList"></div>
+  <button class="tab-new" data-act="newtab" aria-label="new tab" title="new tab">+</button>
+</div>
+
+<div id="home">
+  <aside class="rail">
+    <a class="mark" href="/" data-act="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="ring" d="M17.3 6.7A7.5 7.5 0 1 1 12 4.5"/><circle class="halo" cx="12" cy="12" r="3.2"/><circle class="dot" cx="12" cy="12" r="3.2"/></svg>relay</a>
+    <nav class="cats" id="cats"></nav>
+    <nav>
+      <button class="w" data-act="focus"><span>go</span><kbd>/</kbd></button>
+      <button class="w" data-act="palette"><span>tune</span><kbd class="mod">⌘k</kbd></button>
+    </nav>
+  </aside>
+
+  <main class="col">
+    <h1>Relay</h1>
+    <form class="field" id="homeForm">
+      <input id="homeInput" placeholder="example.com" autocomplete="off" spellcheck="false" autofocus>
+      <kbd>↵</kbd>
+    </form>
+    <div class="err" id="status"></div>
+    <div id="listWrap">
+      <div class="label" id="listLabel"></div>
+      <div class="rows" id="list"></div>
+    </div>
+    <!-- Ad slot (728x90): replace this div with your ad network's tag -->
+    <div class="ad-lg">advertisement</div>
+  </main>
+</div>
+
+<div id="browse">
+  <div class="bar">
+    <a class="mark" href="/" data-act="home" title="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="ring" d="M17.3 6.7A7.5 7.5 0 1 1 12 4.5"/><circle class="halo" cx="12" cy="12" r="3.2"/><circle class="dot" cx="12" cy="12" r="3.2"/></svg><span>relay</span></a>
+    <div class="nav">
+      <button class="ib" id="back" title="back" aria-label="back"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <button class="ib" id="fwd" title="forward" aria-label="forward"><svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg></button>
+      <button class="ib" id="reload" title="reload" aria-label="reload"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg></button>
+    </div>
+    <form id="barForm">
+      <label class="addr">
+        <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        <input id="barInput" spellcheck="false" autocomplete="off" aria-label="address">
+        <span class="pretty" id="barPretty"></span>
+      </label>
+    </form>
+    <button class="ib k" data-act="palette" aria-label="open palette" title="palette"><kbd class="mod">⌘k</kbd></button>
+    <button class="ib" id="devBtn" data-act="devtools" aria-label="devtools" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/></svg></button>
+    <button class="ib" id="perfBtn" data-act="perf" aria-label="performance monitor" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></button>
+    <button class="ib" data-act="home" title="home" aria-label="home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg></button>
+    <!-- Ad slot (234x60 or similar): replace this div with your ad network's tag -->
+    <div class="ad-sm">advertisement</div>
+  </div>
+  <div class="progress" id="progress"></div>
+  <div id="stage">
+    <div class="perf" id="perf" hidden role="status" aria-label="performance monitor">
+      <div class="perf-head"><span>performance</span><button class="x" data-act="perf" aria-label="close performance monitor">×</button></div>
+      <canvas id="perfGraph" aria-label="frames per second over the last 30 seconds"></canvas>
+      <dl id="perfStats"></dl>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+
+<div class="scrim" id="scrim">
+  <div class="pal" role="dialog" aria-label="relay palette">
+    <div class="pal-head">
+      <kbd class="mod">⌘k</kbd>
+      <input id="palInput" placeholder="go to a site, search, or change a setting" autocomplete="off" spellcheck="false">
+      <kbd>esc</kbd>
+    </div>
+    <div class="pal-list" id="palList"></div>
+    <div class="pal-foot"><span>↑↓ move</span><span>←→ change</span><span>↵ open</span><span>esc close</span></div>
+  </div>
+</div>
+
+<script src="/baremux/index.js"></script>
+<script src="/uv/uv.bundle.js"></script>
+<script src="/uv/uv.config.js"></script>
+<script src="/scram/scramjet.all.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const uvCfg = __uv$config;
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+  if (!isMac) document.querySelectorAll("kbd.mod").forEach((k) => (k.textContent = "ctrl k"));
+  // Tab shortcuts use Option/Alt: browsers keep ⌘T, ⌘W and ⌘1–9 for their own tabs.
+  const alt = (k) => (isMac ? "⌥" : "alt+") + k;
+
+  /* ── engines & connections ──
+   * engine: which rewriter runs the site. connection: how traffic reaches our /wisp/ server.
+   * Any engine works with any connection; both are chosen in ⌘K → tune. */
+  const ENGINES = {
+    scramjet: {
+      prefix: "/scramjet/",
+      encode: (url) => sj.encodeUrl(url),
+      decode: (href) => sj.decodeUrl(href),
+    },
+    ultraviolet: {
+      prefix: uvCfg.prefix,
+      encode: (url) => uvCfg.prefix + uvCfg.encodeUrl(url),
+      decode: (href) => uvCfg.decodeUrl(new URL(href).pathname.slice(uvCfg.prefix.length) + new URL(href).search),
+    },
+  };
+  const wispUrl = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/wisp/";
+  const CONNECTIONS = {
+    epoxy: ["/epoxy/index.mjs", [{ wisp: wispUrl }]],
+    libcurl: ["/libcurl/index.mjs", [{ websocket: wispUrl }]],
+  };
+  const pick = (key, table, fallback) => (table[localStorage.getItem(key)] ? localStorage.getItem(key) : fallback);
+  const engineName = () => pick("relay.engine", ENGINES, "scramjet");
+  const connName = () => pick("relay.conn", CONNECTIONS, "epoxy");
+
+  const { ScramjetController } = $scramjetLoadController();
+  const sj = new ScramjetController({
+    files: { wasm: "/scram/scramjet.wasm.wasm", all: "/scram/scramjet.all.js", sync: "/scram/scramjet.sync.js" },
+  });
+  const conn = new BareMux.BareMuxConnection("/baremux/worker.js");
+  async function useConnection() {
+    try {
+      await conn.setTransport(...CONNECTIONS[connName()]);
+    } catch (e) {
+      if (connName() === "epoxy") throw e;
+      console.warn("relay: " + connName() + " failed, falling back to epoxy", e);
+      localStorage.setItem("relay.conn", "epoxy");
+      $("status").textContent = "that connection didn't load, so relay switched back to epoxy.";
+      await conn.setTransport(...CONNECTIONS.epoxy);
+    }
+  }
+
+  // Scramjet keeps its settings in an IndexedDB called "$scramjet" (version 1) and only creates
+  // its tables when the database is first made. If this origin already has a "$scramjet" that's
+  // missing tables (e.g. left by another Scramjet build on the same localhost port), every
+  // proxied page fails. So before anything opens it, check it and delete it if it's incomplete.
+  const SJ_DB = "$scramjet";
+  const SJ_STORES = ["config", "cookies", "publicSuffixList", "redirectTrackers", "referrerPolicies"];
+  const idbReq = (req) => new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
+  async function repairScramjetDb() {
+    if (!indexedDB.databases) return;
+    const exists = (await indexedDB.databases()).some((d) => d.name === SJ_DB);
+    if (!exists) return; // opening it here would create an empty one, which is the very problem
+    const db = await idbReq(indexedDB.open(SJ_DB));
+    const ok = SJ_STORES.every((s) => db.objectStoreNames.contains(s));
+    db.close();
+    if (ok) return;
+    console.warn("relay: Scramjet's database is incomplete, resetting it");
+    await resetScramjetDb();
+  }
+  // Delete "$scramjet" so Scramjet can rebuild it. The service worker holds it open, which blocks
+  // the delete, and it stays alive while it controls this page: so unregister it, reload once
+  // without it, then delete.
+  async function resetScramjetDb() {
+    setStatus("resetting relay's storage…");
+    for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+    if (navigator.serviceWorker.controller && !sessionStorage.getItem("relay.reset")) {
+      sessionStorage.setItem("relay.reset", "1");
+      location.reload();
+      return new Promise(() => {}); // the reload takes over
+    }
+    sessionStorage.removeItem("relay.reset");
+    await new Promise((res, rej) => {
+      const req = indexedDB.deleteDatabase(SJ_DB);
+      req.onsuccess = () => res();
+      req.onerror = () => rej(req.error);
+      // Something still has it open: the old worker shuts down on its own within about 30s.
+      req.onblocked = () => setStatus("resetting relay's storage… this can take up to 30 seconds.");
+    });
+    setStatus("");
+  }
+  // A short message at the bottom of the screen, for things that go wrong while browsing.
+  let toastTimer;
+  function toast(text) {
+    $("toast").textContent = text;
+    $("toast").classList.add("on");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => $("toast").classList.remove("on"), 5000);
+  }
+  function setStatus(text, isError) {
+    const s = $("status");
+    s.textContent = text;
+    s.style.color = isError ? "" : "var(--ink-3)";
+  }
+
+  async function initScramjet() {
+    try {
+      await sj.init();
+    } catch (e) {
+      if (!/object store|IDBDatabase|NotFoundError/i.test(String(e))) throw e;
+      console.warn("relay: Scramjet couldn't start, resetting its database", e);
+      await resetScramjetDb();
+      await sj.init();
+    }
+  }
+
+  const ready = (async () => {
+    if (!("serviceWorker" in navigator)) throw new Error("this browser doesn't support service workers.");
+    await repairScramjetDb();
+    // The page must create Scramjet's database (with all its tables) before the service worker
+    // starts: the worker opens it on startup and would otherwise create it with only some tables.
+    await initScramjet();
+    await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    await navigator.serviceWorker.ready;
+    await useConnection();
+  })();
+  let readyState = "starting";
+  ready.then(() => { readyState = "ready"; if ($("status").textContent.startsWith("starting")) setStatus(""); },
+    (e) => { readyState = "failed"; setStatus("relay couldn't start: " + e.message, true); });
+
+  /* ── settings & recents ── */
+  const store = {
+    get theme() { return localStorage.getItem("relay.theme") || "dark"; },
+    set theme(v) { localStorage.setItem("relay.theme", v); applyTheme(); },
+    get recent() { try { return JSON.parse(localStorage.getItem("relay.recent")) || []; } catch { return []; } },
+    set recent(v) { localStorage.setItem("relay.recent", JSON.stringify(v.slice(0, 8))); renderRecent(); },
+  };
+  function applyTheme() {
+    const t = store.theme;
+    const dark = t === "auto" ? matchMedia("(prefers-color-scheme: dark)").matches : t === "dark";
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  }
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
+
+  const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
+  function remember(url, title) {
+    try { url = new URL(url).href; } catch {} // so "site.com" and "site.com/" count as one
+    store.recent = [{ url, title: title || host(url) }, ...store.recent.filter((r) => r.url !== url)];
+  }
+  /* ── categories: edit these lists to change what's in the rail ── */
+  const CATS = {
+    games: [
+      ["crazygames", "https://www.crazygames.com/"],
+      ["poki", "https://poki.com/"],
+      ["lichess", "https://lichess.org/"],
+      ["chess.com", "https://www.chess.com/"],
+      ["2048", "https://play2048.co/"],
+      ["slither.io", "https://slither.io/"],
+    ],
+    music: [
+      ["youtube music", "https://music.youtube.com/"],
+      ["soundcloud", "https://soundcloud.com/"],
+      ["spotify", "https://open.spotify.com/"],
+      ["bandcamp", "https://bandcamp.com/"],
+      ["radio garden", "https://radio.garden/"],
+    ],
+    ai: [
+      ["claude", "https://claude.ai/"],
+      ["chatgpt", "https://chatgpt.com/"],
+      ["duck.ai", "https://duck.ai/"],
+      ["perplexity", "https://www.perplexity.ai/"],
+    ],
+  };
+  const catItems = (c) => c === "recent"
+    ? store.recent.map((r) => [r.title.toLowerCase(), r.url])
+    : CATS[c] || [];
+  let cat = localStorage.getItem("relay.cat") || "recent";
+
+  function renderCats() {
+    const nav = $("cats");
+    nav.replaceChildren(...[...Object.keys(CATS), "recent"].map((c) => {
+      const b = document.createElement("button");
+      b.className = "w" + (c === cat ? " cur" : "");
+      b.dataset.cat = c;
+      b.innerHTML = "<span></span><kbd></kbd>";
+      b.children[0].textContent = c;
+      b.children[1].textContent = catItems(c).length || "";
+      return b;
+    }));
+  }
+  function renderList() {
+    const items = catItems(cat);
+    $("listLabel").textContent = cat;
+    const rows = items.slice(0, cat === "recent" ? 6 : 20).map(([name, url]) => {
+      const a = document.createElement("a");
+      a.className = "w"; a.dataset.url = url;
+      a.innerHTML = "<span></span><span></span>";
+      a.children[0].textContent = name;
+      a.children[1].textContent = host(url);
+      return a;
+    });
+    if (!rows.length) {
+      const e = document.createElement("div");
+      e.className = "empty";
+      e.textContent = "nothing yet";
+      rows.push(e);
+    }
+    $("list").replaceChildren(...rows);
+  }
+  function setCat(c) {
+    cat = c; localStorage.setItem("relay.cat", c);
+    renderCats(); renderList();
+  }
+  const renderRecent = () => { renderCats(); renderList(); };
+
+  /* ── navigation ── */
+  function toUrl(input) {
+    const q = input.trim();
+    if (/^https?:\/\//i.test(q)) return q;
+    if (/^[^\s]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(q)) return "https://" + q;
+    return "https://duckduckgo.com/?q=" + encodeURIComponent(q);
+  }
+  // Open a site in the current tab, or in a new one.
+  function open(input, opts = {}) {
+    if (!input.trim()) return;
+    const url = toUrl(input);
+    if (opts.newTab) newTab(url);
+    else load(active(), url);
+  }
+  // After switching engine or connection, load the current site again with the new choice.
+  function reopen() {
+    const t = active();
+    if (t.frame && t.url) load(t, t.url);
+  }
+
+  /* ── tabs ──
+   * Each tab is { url, title, frame, loading }. A tab with no frame shows the home page; a
+   * restored tab gets its frame (and loads) the first time it's switched to. */
+  let tabs = [], cur = 0;
+  const blankTab = () => ({ url: "", title: "", frame: null, loading: false });
+  const active = () => tabs[cur];
+  const tabLabel = (t) => t.title || (t.url ? host(t.url) : "new tab");
+
+  async function load(t, url) {
+    t.url = url;
+    // Never fail silently: say we're still starting, or why we can't.
+    if (readyState === "starting" && !$("status").textContent) setStatus("starting relay…");
+    try { await ready; } catch { return; }
+    if (!tabs.includes(t)) return; // closed while relay was starting
+    t.loading = true;
+    const src = ENGINES[engineName()].encode(url);
+    if (t.frame) t.frame.src = src;
+    else {
+      const f = document.createElement("iframe");
+      f.title = "browsing";
+      f.src = src; // set before it's in the page, so it doesn't fire a load for about:blank
+      f.addEventListener("load", () => frameLoaded(t, f));
+      t.frame = f;
+      $("stage").append(f);
+    }
+    if (t === active()) { show(); progress(true); }
+    else renderTabs();
+    saveTabs();
+  }
+  function frameLoaded(t, f) {
+    if (t.frame !== f) return;
+    t.loading = false;
+    try {
+      const loc = f.contentWindow.location;
+      const eng = Object.values(ENGINES).find((e) => loc.pathname.startsWith(e.prefix));
+      if (eng) {
+        t.url = eng.decode(loc.href);
+        t.title = f.contentDocument.title;
+        remember(t.url, t.title);
+      }
+      // Shortcuts keep working while focus is inside the site.
+      f.contentWindow.addEventListener("keydown", onKey, true);
+    } catch {}
+    if (t.devtools) setDevtools(t, true);
+    if (t === active()) { show(); progress(false); }
+    else renderTabs();
+    saveTabs();
+  }
+
+  // Draw the current tab: home page or its site, plus the address bar, title and URL hash.
+  function show() {
+    const t = active();
+    const browsing = !!t.frame;
+    document.body.classList.toggle("browsing", browsing);
+    document.body.classList.toggle("tabbed", browsing || tabs.length > 1);
+    for (const x of tabs) x.frame?.classList.toggle("on", x === t);
+    if (document.activeElement !== $("barInput")) setAddr(t.url);
+    document.title = browsing ? tabLabel(t) + " · relay" : "relay";
+    history.replaceState(null, "", t.url ? "#" + t.url : location.pathname);
+    $("reload").classList.toggle("spin", t.loading);
+    if (!t.loading) $("progress").className = "progress";
+    renderTabs();
+    markTools();
+  }
+  function activate(i) {
+    cur = Math.max(0, Math.min(i, tabs.length - 1));
+    const t = active();
+    if (t.url && !t.frame) load(t, t.url);
+    show();
+    saveTabs();
+    if (!t.url) focusHome();
+  }
+  function newTab(url) {
+    tabs.push(blankTab());
+    activate(tabs.length - 1);
+    if (url) load(active(), url);
+  }
+  function closeTab(i) {
+    const t = tabs[i];
+    if (!t) return;
+    t.frame?.remove();
+    tabs.splice(i, 1);
+    if (!tabs.length) tabs.push(blankTab());
+    activate(i < cur || cur >= tabs.length ? cur - 1 : cur);
+  }
+  // The home button: the current tab goes back to the home page.
+  function goHome() {
+    const t = active();
+    t.frame?.remove();
+    Object.assign(t, blankTab());
+    show();
+    saveTabs();
+    focusHome();
+  }
+  const focusHome = () => {
+    $("homeInput").value = "";
+    requestAnimationFrame(() => { if (!palOpen()) $("homeInput").focus(); });
+  };
+
+  function renderTabs() {
+    $("tabList").replaceChildren(...tabs.map((t, i) => {
+      const el = document.createElement("div");
+      el.className = "tab" + (i === cur ? " cur" : "") + (t.loading ? " loading" : "");
+      el.dataset.tab = i;
+      el.title = t.url || "new tab";
+      el.setAttribute("role", "tab");
+      el.setAttribute("aria-selected", i === cur);
+      el.innerHTML = '<span class="t"></span><button class="x" aria-label="close tab">×</button>';
+      el.children[0].textContent = tabLabel(t);
+      el.children[1].title = "close tab (" + alt("W") + ")";
+      return el;
+    }));
+    $("tabList").querySelector(".cur")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  function saveTabs() {
+    localStorage.setItem("relay.tabs", JSON.stringify({ cur, tabs: tabs.map(({ url, title }) => ({ url, title })) }));
+  }
+  function restoreTabs() {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem("relay.tabs")); } catch {}
+    tabs = (Array.isArray(saved?.tabs) ? saved.tabs : [])
+      .filter((t) => t && typeof t.url === "string").slice(0, 40)
+      .map((t) => ({ ...blankTab(), url: t.url, title: typeof t.title === "string" ? t.title : "" }));
+    if (!tabs.length) tabs.push(blankTab());
+    cur = Math.max(0, Math.min(Number(saved?.cur) || 0, tabs.length - 1));
+  }
+  // Sites change their titles after loading (and single-page apps change pages without a load),
+  // so check now and then.
+  setInterval(() => {
+    let changed = false;
+    for (const t of tabs) {
+      try {
+        const title = t.frame?.contentDocument?.title;
+        if (title && title !== t.title) { t.title = title; changed = true; }
+      } catch {}
+    }
+    if (!changed) return;
+    renderTabs();
+    saveTabs();
+    if (active().frame) document.title = tabLabel(active()) + " · relay";
+  }, 1500);
+
+  /* ── devtools ──
+   * A web page can't open the browser's own DevTools, so Relay injects Eruda (console, elements,
+   * network, sources, storage) into the site's frame. It's per tab, and comes back after the tab
+   * navigates. The site's frame is same-origin with Relay, so we can reach into it directly. */
+  let erudaSrc;
+  async function injectEruda(t) {
+    const w = t.frame?.contentWindow, d = t.frame?.contentDocument;
+    if (!w || !d?.documentElement) throw new Error("this page isn't ready yet");
+    if (!w.eruda) {
+      erudaSrc ??= fetch("/eruda/eruda.js").then((r) => { if (!r.ok) throw new Error(r.status === 404 ? "the server needs a restart to serve them" : "the server answered " + r.status); return r.text(); })
+        .catch((e) => { erudaSrc = null; throw e; }); // so a later try can succeed
+      const code = await erudaSrc;
+      // Use Relay's own copies of these DOM methods: the proxy wraps the frame's versions, and
+      // Eruda must run as-is. The wrapper hides any module loader the site has, so Eruda sets window.eruda.
+      const s = Document.prototype.createElement.call(d, "script");
+      Object.getOwnPropertyDescriptor(Node.prototype, "textContent").set.call(s, "(function(define,module,exports){" + code + "\n}).call(self);");
+      Node.prototype.appendChild.call(d.head || d.documentElement, s);
+      if (!w.eruda) throw new Error("devtools couldn't start on this page");
+      w.eruda.init({
+        useShadowDom: true,
+        // No "sources": it re-downloads files by their proxied address, which fails behind the proxy.
+        tool: ["console", "elements", "network", "resources", "info", "snippets"],
+        defaults: { theme: document.documentElement.dataset.theme === "dark" ? "Dark" : "Light", displaySize: 45, transparency: 1 },
+      });
+      try { w.eruda._entryBtn.hide(); } catch {} // Relay's bar button replaces Eruda's floating gear
+      fixErudaConsole(w);
+    }
+    return w.eruda;
+  }
+  // Make Eruda's console behave like the site's own console.
+  function fixErudaConsole(w) {
+    const logger = w.eruda.get("console")?._logger;
+    if (logger) {
+      // Typed code has to go through the proxy's rewriter, like the site's own scripts do. Without
+      // it, location, cookies and fetch() talk to Relay instead of the site.
+      const rewrite = (code) => {
+        if (typeof w.$scramjet$rewrite === "function") return w.$scramjet$rewrite(code);
+        if (typeof w.__uv?.rewriteJS === "function") return w.__uv.rewriteJS(code);
+        return code;
+      };
+      logger.evalJs = function (code) {
+        // Run "{a: 1}" as an object, not a block, like DevTools does. Check it parses first, so the
+        // code runs once (Eruda's own version runs it twice if it throws).
+        let wrapped = true;
+        try { new w.Function("return (" + code + "\n)"); } catch { wrapped = false; }
+        this.injectGlobal();
+        try {
+          const result = (0, w.eval)(rewrite(wrapped ? "(" + code + "\n)" : code));
+          this.setGlobal("$_", result);
+          return result;
+        } finally { this.clearGlobal(); }
+      };
+    }
+    // Enter runs the code; Shift+Enter adds a new line.
+    const root = w.document.getElementById("eruda")?.shadowRoot;
+    root?.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.shiftKey || e.isComposing || !e.target.closest?.(".eruda-js-input")) return;
+      e.preventDefault();
+      root.querySelector(".eruda-execute")?.click();
+    }, true);
+  }
+  // Eruda can also be closed with its own ×, so ask it whether it's open rather than trusting our flag.
+  const devtoolsOpen = (t) => { try { return !!t.frame?.contentWindow?.eruda?._devTools?._isShow; } catch { return false; } };
+  async function setDevtools(t, on) {
+    t.devtools = on;
+    markTools();
+    if (!t.frame) return;
+    try {
+      if (on) (await injectEruda(t)).show();
+      else t.frame.contentWindow?.eruda?.hide();
+    } catch (e) {
+      console.warn("relay devtools:", e);
+      toast("devtools didn't open: " + e.message);
+      t.devtools = false;
+      markTools();
+    }
+  }
+  const toggleDevtools = () => { const t = active(); if (t.frame) setDevtools(t, !devtoolsOpen(t)); };
+  function markTools() {
+    const dev = !!active()?.devtools, mon = perf.on;
+    $("devBtn").classList.toggle("on", dev);
+    $("devBtn").setAttribute("aria-pressed", dev);
+    $("devBtn").title = "devtools (" + alt("I") + ")";
+    $("perfBtn").classList.toggle("on", mon);
+    $("perfBtn").setAttribute("aria-pressed", mon);
+    $("perfBtn").title = "performance monitor (" + alt("P") + ")";
+  }
+
+  /* ── performance monitor ──
+   * fps from animation frames (Relay and the site share one main thread, so a janky site drags
+   * this down too), long tasks that blocked the page, memory, and stats for the current tab. */
+  const perf = { on: localStorage.getItem("relay.perf") === "1", fps: [], frames: 0, last: 0, long: [], ping: null, raf: 0, timer: 0 };
+  if (PerformanceObserver.supportedEntryTypes?.includes("longtask")) {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) perf.long.push([e.startTime + e.duration, e.duration]);
+    }).observe({ type: "longtask" });
+  }
+  function setPerf(on) {
+    perf.on = on;
+    localStorage.setItem("relay.perf", on ? "1" : "0");
+    $("perf").hidden = !on;
+    markTools();
+    cancelAnimationFrame(perf.raf);
+    clearInterval(perf.timer);
+    if (!on) return;
+    perf.fps = []; perf.frames = 0; perf.last = performance.now();
+    perf.raf = requestAnimationFrame(perfTick);
+    pingServer();
+    perf.timer = setInterval(pingServer, 2000);
+    drawPerf();
+  }
+  function perfTick(now) {
+    perf.frames++;
+    if (now - perf.last >= 500) {
+      perf.fps.push((perf.frames * 1000) / (now - perf.last));
+      if (perf.fps.length > 60) perf.fps.shift(); // 60 samples × 0.5s = the last 30 seconds
+      perf.frames = 0; perf.last = now;
+      if (document.body.classList.contains("browsing")) drawPerf();
+    }
+    perf.raf = requestAnimationFrame(perfTick);
+  }
+  // Round trip to the Relay server: the first hop of every proxied request.
+  async function pingServer() {
+    const t0 = performance.now();
+    try {
+      await fetch("/uv/uv.config.js?ping=" + Date.now(), { cache: "no-store" });
+      perf.ping = performance.now() - t0;
+    } catch { perf.ping = null; }
+  }
+  const fmtBytes = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.round(b / 1024) + " KB");
+  function drawPerf() {
+    const now = performance.now();
+    perf.long = perf.long.filter(([end]) => now - end < 10000);
+    const fps = perf.fps.at(-1);
+    // long tasks: how many blocked the page for 50ms+ in the last 10s, and the worst one.
+    const rows = [["fps", fps == null ? "—" : Math.round(fps), fps != null && fps < 40]];
+    rows.push(["long tasks", perf.long.length ? perf.long.length + " · " + Math.round(Math.max(...perf.long.map(([, d]) => d))) + "ms" : "0", perf.long.length > 2]);
+    if (performance.memory) rows.push(["js heap", fmtBytes(performance.memory.usedJSHeapSize), false]);
+    try {
+      const w = active().frame.contentWindow, d = active().frame.contentDocument;
+      rows.push(["dom nodes", d.getElementsByTagName("*").length.toLocaleString(), false]);
+      const res = w.performance.getEntriesByType("resource");
+      const bytes = res.reduce((n, r) => n + (r.encodedBodySize || 0), 0);
+      rows.push(["requests", res.length + (bytes ? " · " + fmtBytes(bytes) : ""), false]);
+      const nav = w.performance.getEntriesByType("navigation")[0];
+      rows.push(["page load", nav?.loadEventEnd ? (nav.loadEventEnd / 1000).toFixed(2) + "s" : "loading…", nav?.loadEventEnd > 5000]);
+    } catch {}
+    rows.push(["server ping", perf.ping == null ? "—" : Math.round(perf.ping) + "ms", perf.ping > 300]);
+    rows.push(["engine", engineName() + " · " + connName(), false]);
+    $("perfStats").replaceChildren(...rows.flatMap(([k, v, warn]) => {
+      const dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = k; dd.textContent = v; if (warn) dd.className = "warn";
+      return [dt, dd];
+    }));
+    drawGraph();
+  }
+  // fps over the last 30s as a line, with a dotted guide at 60.
+  function drawGraph() {
+    const c = $("perfGraph"), dpr = devicePixelRatio || 1;
+    const W = c.clientWidth, H = c.clientHeight;
+    if (!W) return;
+    if (c.width !== W * dpr) { c.width = W * dpr; c.height = H * dpr; }
+    const g = c.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    const css = getComputedStyle(document.documentElement);
+    const max = Math.max(62, ...perf.fps), y = (v) => H - 3 - (v / max) * (H - 6);
+    g.strokeStyle = css.getPropertyValue("--line-2"); g.setLineDash([2, 3]); g.lineWidth = 1;
+    g.beginPath(); g.moveTo(0, y(60)); g.lineTo(W, y(60)); g.stroke(); g.setLineDash([]);
+    if (perf.fps.length < 2) return;
+    const step = W / 59, x0 = W - (perf.fps.length - 1) * step;
+    g.strokeStyle = css.getPropertyValue("--accent"); g.lineWidth = 1.5; g.lineJoin = "round";
+    g.beginPath();
+    perf.fps.forEach((v, i) => (i ? g.lineTo : g.moveTo).call(g, x0 + i * step, y(v)));
+    g.stroke();
+  }
+  // Address pill: host in bright ink, the rest dimmed. Raw URL lives in the input for editing.
+  function setAddr(url) {
+    $("barInput").value = url;
+    const el = $("barPretty");
+    el.replaceChildren();
+    try {
+      const u = new URL(url);
+      const b = document.createElement("b");
+      b.textContent = u.hostname.replace(/^www\./, "");
+      const rest = (u.pathname === "/" ? "" : u.pathname) + u.search;
+      el.append(b, rest);
+    } catch { el.textContent = url; }
+  }
+  function progress(on) {
+    $("reload").classList.toggle("spin", on);
+    const p = $("progress");
+    p.className = "progress"; void p.offsetWidth;
+    p.className = "progress " + (on ? "on" : "done");
+  }
+  /* ── palette ── */
+  let items = [], sel = 0;
+
+  function buildItems(q) {
+    const s = q.trim().toLowerCase();
+    const match = (t) => !s || t.toLowerCase().includes(s);
+    const out = [];
+    if (s) {
+      const looksUrl = /^https?:\/\//.test(s) || /^[^\s]+\.[a-z]{2,}/.test(s);
+      out.push({ group: "go", html: looksUrl ? `open <u>${esc(q.trim())}</u>` : `search for “<u>${esc(q.trim())}</u>”`, run: () => open(q) });
+    }
+    // Open tabs to jump to, then new/close.
+    if (tabs.length > 1) {
+      tabs.forEach((t, i) => {
+        if (match(tabLabel(t) + " " + t.url)) out.push({ group: "tabs", t: tabLabel(t).toLowerCase(), on: i === cur, d: t.url ? host(t.url) : "", run: () => activate(i) });
+      });
+    }
+    [
+      { t: "new tab", d: alt("T"), run: () => newTab() },
+      { t: "close tab", d: alt("W"), run: () => closeTab(cur) },
+    ].filter((i) => match(i.t)).forEach((i) => out.push({ group: "tabs", ...i }));
+    store.recent.filter((r) => match(r.title + " " + r.url)).slice(0, 5)
+      .forEach((r) => out.push({ group: "recent", t: r.title.toLowerCase(), d: host(r.url), run: () => open(r.url) }));
+    for (const [c, list] of Object.entries(CATS)) {
+      // With nothing typed, show a few per category; typing searches all of them.
+      list.filter(([n, u]) => match(n + " " + c + " " + host(u))).slice(0, s ? 20 : 3)
+        .forEach(([n, u]) => out.push({ group: c, t: n, d: host(u), run: () => open(u) }));
+    }
+    [
+      { t: "devtools", on: !!active().devtools, d: active().frame ? alt("I") + " · console, elements, network" : "open a site first", run: toggleDevtools },
+      { t: "performance monitor", on: perf.on, d: alt("P") + " · fps, memory, load times", run: () => setPerf(!perf.on) },
+    ].filter((i) => match(i.t + " " + i.d)).forEach((i) => out.push({ group: "tools", ...i }));
+    const tune = [
+      ...SETTINGS.map((st) => ({ t: st.name, setting: st, d: st.note?.(st.get()) || "", run: () => { cycle(st, 1); return true; } })),
+      { t: "clear recent", d: store.recent.length + " sites", run: () => { store.recent = []; renderPal(); return true; } },
+      { t: "home", run: goHome },
+    ];
+    tune.filter((i) => match(i.t + " " + (i.setting ? i.setting.options.join(" ") : ""))).forEach((i) => out.push({ group: "tune", ...i }));
+    return out;
+  }
+  /* Settings shown as one row each: name, then ‹ value › arrows to cycle. */
+  const SETTINGS = [
+    { name: "theme", options: ["dark", "light", "auto"], get: () => store.theme, set: (v) => { store.theme = v; } },
+    { name: "engine", options: Object.keys(ENGINES), get: engineName,
+      note: (v) => (v === "scramjet" ? "newer, handles more sites" : "older fallback"),
+      set: (v) => { localStorage.setItem("relay.engine", v); reopen(); } },
+    { name: "connection", options: Object.keys(CONNECTIONS), get: connName, note: () => "over wisp",
+      set: async (v) => { localStorage.setItem("relay.conn", v); await useConnection(); reopen(); } },
+  ];
+  async function cycle(st, dir) {
+    const o = st.options, i = o.indexOf(st.get());
+    await st.set(o[(i + dir + o.length) % o.length]);
+    renderPal();
+  }
+  const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  function renderPal() {
+    items = buildItems($("palInput").value);
+    sel = Math.min(sel, Math.max(items.length - 1, 0));
+    const list = $("palList");
+    list.replaceChildren();
+    let group;
+    items.forEach((it, i) => {
+      if (it.group !== group) {
+        group = it.group;
+        const g = document.createElement("div");
+        g.className = "pal-group"; g.textContent = group;
+        list.append(g);
+      }
+      const row = document.createElement("div");
+      row.className = "pal-item" + (i === sel ? " sel" : "");
+      row.innerHTML = it.html
+        ? `<span class="t">${it.html}</span>`
+        : `<span class="t${it.on ? " on" : ""}"></span><span class="d"></span>`;
+      if (!it.html) { row.children[0].textContent = it.t; row.children[1].textContent = it.d || ""; }
+      if (it.setting) {
+        const st = it.setting;
+        const pick = document.createElement("span");
+        pick.className = "pick";
+        pick.innerHTML = '<button class="arr" aria-label="previous">‹</button><span class="val"></span><button class="arr" aria-label="next">›</button>';
+        pick.querySelector(".val").textContent = st.get();
+        const [prev, next] = pick.querySelectorAll("button");
+        prev.setAttribute("aria-label", "previous " + st.name);
+        next.setAttribute("aria-label", "next " + st.name);
+        prev.onclick = (e) => { e.stopPropagation(); cycle(st, -1); };
+        next.onclick = (e) => { e.stopPropagation(); cycle(st, 1); };
+        row.append(pick);
+      } else {
+        row.insertAdjacentHTML("beforeend", "<kbd>↵</kbd>");
+      }
+      row.onmousemove = () => { if (sel !== i) { sel = i; mark(); } };
+      row.onclick = () => runItem(i);
+      list.append(row);
+    });
+  }
+  function mark() {
+    const rows = $("palList").querySelectorAll(".pal-item");
+    rows.forEach((r, i) => r.classList.toggle("sel", i === sel));
+    rows[sel]?.scrollIntoView({ block: "nearest" });
+  }
+  function runItem(i) {
+    const keepOpen = items[i]?.run();
+    if (!keepOpen) closePal();
+  }
+  function openPal() {
+    $("scrim").classList.add("open");
+    $("palInput").value = ""; sel = 0; renderPal();
+    $("palInput").focus();
+  }
+  function closePal() { $("scrim").classList.remove("open"); }
+  const palOpen = () => $("scrim").classList.contains("open");
+
+  $("palInput").addEventListener("input", () => { sel = 0; renderPal(); });
+  $("scrim").addEventListener("mousedown", (e) => { if (e.target === $("scrim")) closePal(); });
+
+  /* ── keys ── */
+  function onKey(e) {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault(); e.stopPropagation();
+      palOpen() ? closePal() : openPal();
+      return;
+    }
+    // ⌥T new tab, ⌥W close tab, ⌥1–8 go to that tab, ⌥9 the last one. e.code, because
+    // Option+letter types symbols on a Mac (⌥T is "†").
+    if (e.altKey && !e.metaKey && !e.ctrlKey) {
+      const n = /^Digit([1-9])$/.exec(e.code);
+      const act = e.code === "KeyT" ? () => newTab()
+        : e.code === "KeyW" ? () => closeTab(cur)
+        : e.code === "KeyI" ? toggleDevtools
+        : e.code === "KeyP" ? () => setPerf(!perf.on)
+        : n ? () => activate(n[1] === "9" ? tabs.length - 1 : +n[1] - 1)
+        : null;
+      if (act) { e.preventDefault(); e.stopPropagation(); closePal(); act(); return; }
+    }
+    if (palOpen()) {
+      if (e.key === "Escape") { e.preventDefault(); closePal(); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); sel = (sel + 1) % items.length; mark(); }
+      else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && items[sel]?.setting) {
+        e.preventDefault(); cycle(items[sel].setting, e.key === "ArrowLeft" ? -1 : 1);
+      }
+      else if (e.key === "ArrowUp") { e.preventDefault(); sel = (sel - 1 + items.length) % items.length; mark(); }
+      else if (e.key === "Enter") { e.preventDefault(); runItem(sel); }
+      return;
+    }
+    if (e.key === "/" && !typing && e.target.ownerDocument === document) {
+      e.preventDefault();
+      const input = document.body.classList.contains("browsing") ? $("barInput") : $("homeInput");
+      input.focus(); input.select();
+    }
+  }
+  document.addEventListener("keydown", onKey, true);
+
+  /* ── wiring ── */
+  $("homeForm").addEventListener("submit", (e) => { e.preventDefault(); open($("homeInput").value); });
+  $("barForm").addEventListener("submit", (e) => { e.preventDefault(); $("barInput").blur(); open($("barInput").value); });
+  $("barInput").addEventListener("focus", (e) => e.target.select());
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-url],[data-act],[data-cat]");
+    if (!el) return;
+    e.preventDefault();
+    if (el.dataset.cat) setCat(el.dataset.cat);
+    else if (el.dataset.url) open(el.dataset.url, { newTab: e.metaKey || e.ctrlKey });
+    else if (el.dataset.act === "palette") openPal();
+    else if (el.dataset.act === "focus") $("homeInput").focus();
+    else if (el.dataset.act === "home") goHome();
+    else if (el.dataset.act === "newtab") newTab();
+    else if (el.dataset.act === "devtools") toggleDevtools();
+    else if (el.dataset.act === "perf") setPerf(!perf.on);
+  });
+  // Middle-click a site to open it in a new tab.
+  document.addEventListener("auxclick", (e) => {
+    const el = e.target.closest("[data-url]");
+    if (e.button === 1 && el) { e.preventDefault(); open(el.dataset.url, { newTab: true }); }
+  });
+  // Tab strip: click to switch, × or middle-click to close.
+  $("tabList").addEventListener("click", (e) => {
+    const el = e.target.closest("[data-tab]");
+    if (!el) return;
+    if (e.target.closest(".x")) closeTab(+el.dataset.tab);
+    else activate(+el.dataset.tab);
+  });
+  $("tabList").addEventListener("mousedown", (e) => { if (e.button === 1) e.preventDefault(); }); // no autoscroll
+  $("tabList").addEventListener("auxclick", (e) => {
+    const el = e.target.closest("[data-tab]");
+    if (e.button === 1 && el) closeTab(+el.dataset.tab);
+  });
+  const win = () => active().frame?.contentWindow;
+  $("back").onclick = () => win()?.history.back();
+  $("fwd").onclick = () => win()?.history.forward();
+  $("reload").onclick = () => { if (!win()) return; progress(true); active().loading = true; renderTabs(); win().location.reload(); };
+
+  renderRecent();
+  restoreTabs();
+  setPerf(perf.on);
+  // A link like relay/#https://site.com opens that site: in its tab if one has it, else a new one.
+  const hashUrl = () => (location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : "");
+  const start = hashUrl();
+  const have = tabs.findIndex((t) => t.url === start);
+  if (start && have >= 0) activate(have);
+  else if (start && !active().url) { activate(cur); open(start); }
+  else if (start) open(start, { newTab: true });
+  else activate(cur);
+  window.addEventListener("hashchange", () => {
+    const url = hashUrl();
+    if (!url) goHome();
+    else if (url !== active().url) open(url);
+  });
+</script>
+</body>
+</html>

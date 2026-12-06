@@ -18,6 +18,7 @@
   })();
 </script>
 <script src="/origins.js"></script>
+<script src="/shortcut.js"></script>
 <script>
   // The interface belongs on the shell origin; the proxy origin is only for sites (origins.js).
   if (RELAY_ORIGINS.split && location.origin !== RELAY_ORIGINS.shell && !RELAY_ORIGINS.shells.includes(location.origin))
@@ -124,6 +125,7 @@
   .hint { color: var(--ink-3); font-size: 13px; margin-top: 12px; display: flex; gap: 18px; }
   .err { color: var(--accent); font-size: 14px; min-height: 1.5em; margin-top: 10px; }
   .label { color: var(--ink-3); font-size: 13px; margin: 48px 0 6px; }
+  #gameSearch { width: 100%; margin-bottom: 12px; padding: 8px; background: transparent; color: var(--ink); border: 1px solid var(--line); font: inherit; }
   .rows { border-top: 1px solid var(--line); }
   .rows .w {
     display: flex; justify-content: space-between; gap: 16px; padding: 11px 0;
@@ -287,6 +289,7 @@
     <a class="mark" href="/" data-act="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="ring" d="M17.3 6.7A7.5 7.5 0 1 1 12 4.5"/><circle class="halo" cx="12" cy="12" r="3.2"/><circle class="dot" cx="12" cy="12" r="3.2"/></svg>relay</a>
     <nav class="cats" id="cats"></nav>
     <nav>
+      <button class="w" data-act="panic" title="Exit Relay and open Google Chrome">panic</button>
       <button class="w" data-act="focus"><span>go</span><kbd>/</kbd></button>
       <button class="w" data-act="palette"><span>tune</span><kbd class="mod">⌘k</kbd></button>
     </nav>
@@ -302,6 +305,7 @@
     <div class="err" id="status"></div>
     <div id="listWrap">
       <div class="label" id="listLabel"></div>
+      <input hidden id="gameSearch" type="search" placeholder="Search games" aria-label="Search games">
       <div class="rows" id="list"></div>
     </div>
     <!-- Ad slots. Each loads a page from /ads/ (holding the network's code) in a sandboxed frame:
@@ -331,6 +335,7 @@
     <button class="ib k" data-act="palette" aria-label="open palette" title="palette"><kbd class="mod">⌘k</kbd></button>
     <button class="ib" id="devBtn" data-act="devtools" aria-label="devtools" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/></svg></button>
     <button class="ib" id="perfBtn" data-act="perf" aria-label="performance monitor" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></button>
+    <button data-act="panic" title="Exit Relay and open Google Chrome">panic</button>
     <button class="ib" data-act="home" title="home" aria-label="home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg></button>
     <!-- Ad slot 320x50 (browsing bar, wide screens): loads /ads/320.html, see loadAds() -->
     <div class="ad ad-bar" id="adBar" data-ad="/ads/320.html"><span>advertisement</span></div>
@@ -505,6 +510,37 @@
     : CATS[c] || [];
   let cat = localStorage.getItem("relay.cat") || "recent";
 
+  let catalogState = "idle";
+  async function loadGames() {
+    if (catalogState === "loading" || catalogState === "ready") return;
+    catalogState = "loading";
+    renderList();
+    try {
+      const base = "https://zft.bistro-cafe.org/api/g/";
+      const response = await fetch("/api/games", { signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error("Catalog unavailable");
+      const entries = await response.json();
+      const games = [];
+      const seen = new Set();
+      for (const entry of entries) {
+        const url = URL.parse(entry?.url);
+        if (!url || !["http:", "https:"].includes(url.protocol)) continue;
+        url.protocol = "https:";
+        if (!url.href.startsWith(base) || typeof entry.name !== "string" || !entry.name.trim() || seen.has(url.href)) continue;
+        seen.add(url.href);
+        games.push([entry.name.trim(), url.href]);
+      }
+      if (!games.length) throw new Error("Empty catalog");
+      CATS.games.push(...games);
+      catalogState = "ready";
+    } catch {
+      catalogState = "failed";
+    }
+    renderCats();
+    renderList();
+  }
+  $("gameSearch").addEventListener("input", renderList);
+
   function renderCats() {
     const nav = $("cats");
     nav.replaceChildren(...[...Object.keys(CATS), "recent"].map((c) => {
@@ -518,9 +554,12 @@
     }));
   }
   function renderList() {
-    const items = catItems(cat);
+    const isGames = cat === "games";
+    $("gameSearch").hidden = !isGames;
+    const query = isGames ? $("gameSearch").value.trim().toLowerCase() : "";
+    const items = catItems(cat).filter(([name]) => !query || name.toLowerCase().includes(query));
     $("listLabel").textContent = cat;
-    const rows = items.slice(0, cat === "recent" ? 6 : 20).map(([name, url]) => {
+    const rows = items.slice(0, cat === "recent" ? 6 : items.length).map(([name, url]) => {
       const a = document.createElement("a");
       a.className = "w"; a.dataset.url = url;
       a.innerHTML = "<span></span><span></span>";
@@ -531,13 +570,21 @@
     if (!rows.length) {
       const e = document.createElement("div");
       e.className = "empty";
-      e.textContent = "nothing yet";
+      e.textContent = query ? "No matching games" : "nothing yet";
       rows.push(e);
+    }
+    if (isGames && catalogState === "loading") rows.push(document.createTextNode("Loading games…"));
+    if (isGames && catalogState === "failed") {
+      const retry = document.createElement("button");
+      retry.textContent = "Catalog unavailable · Retry";
+      retry.onclick = loadGames;
+      rows.push(retry);
     }
     $("list").replaceChildren(...rows);
   }
   function setCat(c) {
     cat = c; localStorage.setItem("relay.cat", c);
+    if (cat === "games") loadGames();
     renderCats(); renderList();
   }
   const renderRecent = () => { renderCats(); renderList(); };
@@ -650,6 +697,32 @@
     tabs.splice(i, 1);
     if (!tabs.length) tabs.push(blankTab());
     activate(i < cur || cur >= tabs.length ? cur - 1 : cur);
+  }
+  const defaultPanicUrl = "https://www.google.com/";
+  function parsePanicUrl(value) {
+    try {
+      const url = new URL(value.trim());
+      if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password) return url;
+    } catch {}
+    return null;
+  }
+  function panicDestination() {
+    return parsePanicUrl(localStorage.getItem("relay.panicUrl") || defaultPanicUrl) || new URL(defaultPanicUrl);
+  }
+  function exitToChrome() {
+    const destination = panicDestination();
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const chrome = navigator.userAgentData?.brands.some(({ brand }) => brand === "Google Chrome") ||
+      /CriOS\//.test(navigator.userAgent);
+    if (chrome && !window.opener) {
+      location.replace(destination.href);
+      return;
+    }
+    const launch = ios ? destination.href.replace(/^http/, "googlechrome") : "google-chrome://" + destination.href;
+    window.open(chrome ? destination.href : launch, "_blank", "noopener,noreferrer");
+    window.close();
+    if (!window.closed) location.replace("about:blank");
   }
   // The home button: the current tab goes back to the home page.
   function goHome() {
@@ -820,7 +893,38 @@
   /* ── palette ── */
   let items = [], sel = 0;
 
+  let editingPanicUrl = false;
+  function editPanicUrl() {
+    editingPanicUrl = true;
+    const input = $("palInput");
+    input.value = panicDestination().href;
+    input.select();
+    sel = 0;
+    renderPal();
+    return true;
+  }
+  let recordingShortcut = false;
+  function recordShortcut() {
+    recordingShortcut = true;
+    const input = $("palInput");
+    input.value = "";
+    input.readOnly = true;
+    input.focus();
+    sel = 0;
+    renderPal();
+    return true;
+  }
   function buildItems(q) {
+    if (recordingShortcut) return [{ group: "panic shortcut", t: "Press a key or combination", d: "Esc cancels · Backspace clears", run: () => true }];
+    if (editingPanicUrl) {
+      const url = parsePanicUrl(q);
+      if (q.trim() && !url) return [{ group: "panic destination", t: "Enter an HTTP or HTTPS URL without credentials", run: () => true }];
+      return [{ group: "panic destination", t: url ? "Save destination" : "Restore Google as default",
+        d: url?.href || defaultPanicUrl, run: () => {
+          if (url) localStorage.setItem("relay.panicUrl", url.href);
+          else localStorage.removeItem("relay.panicUrl");
+        } }];
+    }
     const s = q.trim().toLowerCase();
     const match = (t) => !s || t.toLowerCase().includes(s);
     const out = [];
@@ -851,6 +955,8 @@
     ].filter((i) => match(i.t + " " + i.d)).forEach((i) => out.push({ group: "tools", ...i }));
     const tune = [
       ...SETTINGS.map((st) => ({ t: st.name, setting: st, d: st.note?.(st.get()) || "", run: () => { cycle(st, 1); return true; } })),
+      { t: "panic shortcut", d: panicKey().replace(/(?:^|(?<=\+))(Key|Digit)(?=\w)/g, "") || "off", run: recordShortcut },
+      { t: "panic destination", d: panicDestination().href, run: editPanicUrl },
       { t: "clear recent", d: store.recent.length + " sites", run: () => { store.recent = []; renderPal(); return true; } },
       { t: "home", run: goHome },
     ];
@@ -858,6 +964,14 @@
     return out;
   }
   /* Settings shown as one row each: name, then ‹ value › arrows to cycle. */
+  function panicKey() {
+    const saved = localStorage.getItem("relay.panicKey");
+    if (!saved || saved === "off") return "";
+    return saved.replace(/^Alt\+Shift\+([A-Z])$/, "Alt+Shift+Key$1");
+  }
+  function syncPanicKey(t) {
+    post(t, "panicKey", { binding: panicKey() });
+  }
   const SETTINGS = [
     { name: "theme", options: ["dark", "light", "auto"], get: () => store.theme, set: (v) => { store.theme = v; } },
     { name: "engine", options: ENGINES, get: engineName,
@@ -922,11 +1036,16 @@
     if (!keepOpen) closePal();
   }
   function openPal() {
+    editingPanicUrl = false;
     $("scrim").classList.add("open");
     $("palInput").value = ""; sel = 0; renderPal();
     $("palInput").focus();
   }
-  function closePal() { $("scrim").classList.remove("open"); }
+  function closePal() {
+    recordingShortcut = false;
+    $("palInput").readOnly = false;
+    $("scrim").classList.remove("open");
+  }
   const palOpen = () => $("scrim").classList.contains("open");
 
   $("palInput").addEventListener("input", () => { sel = 0; renderPal(); });
@@ -935,6 +1054,28 @@
   /* ── keys ── */
   function onKey(e) {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
+    if (recordingShortcut && palOpen() && e.isTrusted) {
+      e.preventDefault(); e.stopPropagation();
+      if (e.repeat || e.isComposing) return;
+      const binding = relayShortcut(e);
+      if (!binding) return;
+      if (binding === "Escape") { closePal(); return; }
+      if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") ||
+          (e.altKey && !e.metaKey && !e.ctrlKey && /^(Key[TWIP]|Digit[1-9])$/.test(e.code))) {
+        toast("Relay uses that shortcut. Press another.");
+        return;
+      }
+      if (binding === "Backspace") localStorage.removeItem("relay.panicKey");
+      else localStorage.setItem("relay.panicKey", binding);
+      tabs.forEach(syncPanicKey);
+      closePal();
+      return;
+    }
+    if (!palOpen() && e.isTrusted && matchesRelayShortcut(e, panicKey())) {
+      e.preventDefault(); e.stopPropagation();
+      if (!e.repeat) exitToChrome();
+      return;
+    }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault(); e.stopPropagation();
       palOpen() ? closePal() : openPal();
@@ -982,6 +1123,7 @@
     else if (el.dataset.url) open(el.dataset.url, { newTab: e.metaKey || e.ctrlKey });
     else if (el.dataset.act === "palette") openPal();
     else if (el.dataset.act === "focus") $("homeInput").focus();
+    else if (el.dataset.act === "panic") exitToChrome();
     else if (el.dataset.act === "home") goHome();
     else if (el.dataset.act === "newtab") newTab();
     else if (el.dataset.act === "devtools") toggleDevtools();
@@ -1025,6 +1167,7 @@
     switch (m.relay) {
       case "ready":
         t.ready = true;
+        syncPanicKey(t);
         if (t.devtools) setDevtools(t, true);
         break;
       case "loaded": frameLoaded(t, m.url, m.title); break;
@@ -1033,6 +1176,10 @@
         t.title = text(m.title);
         renderTabs(); saveTabs();
         if (t === active()) document.title = tabLabel(t) + " · relay";
+        break;
+      case "panicShortcut":
+        if (t === active() && !palOpen() && navigator.userActivation.isActive &&
+            typeof m.binding === "string" && m.binding && panicKey() === m.binding) exitToChrome();
         break;
       case "key": // Relay's shortcuts, pressed while the site had focus
         if (t === active() && /^(Key[KTWIP]|Digit[1-9])$/.test(m.code))
@@ -1081,6 +1228,7 @@
   addEventListener("resize", () => { clearTimeout(adResize); adResize = setTimeout(loadAds, 300); });
 
   renderRecent();
+  if (cat === "games") loadGames();
   restoreTabs();
   setPerf(perf.on);
   // A link like relay/#https://site.com opens that site: in its tab if one has it, else a new one.

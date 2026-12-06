@@ -11,6 +11,7 @@
   iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
 </style>
 <script src="/origins.js"></script>
+<script src="/shortcut.js"></script>
 <script>
   // Opened on its own (not inside Relay): go to Relay instead.
   if (window.top === window) location.replace(RELAY_ORIGINS.shell + "/" + location.hash);
@@ -190,7 +191,13 @@
   }, 1000);
 
   // Pass on Relay's own shortcuts, and nothing else: every other key stays on this origin.
+  let panicBinding = "";
   function forwardKey(e) {
+    if (matchesRelayShortcut(e, panicBinding)) {
+      e.preventDefault(); e.stopPropagation();
+      if (!e.repeat) send("panicShortcut", { binding: panicBinding });
+      return;
+    }
     const mod = e.metaKey || e.ctrlKey;
     const isPalette = mod && !e.altKey && e.key.toLowerCase() === "k";
     const isTabKey = e.altKey && !e.metaKey && !e.ctrlKey && /^(Key[TWIP]|Digit[1-9])$/.test(e.code);
@@ -297,6 +304,7 @@
     const m = e.data;
     const w = site?.contentWindow;
     switch (m.relay) {
+      case "panicKey": panicBinding = typeof m.binding === "string" ? m.binding : ""; break;
       case "navigate": if (typeof m.url === "string") navigate(m.url); break;
       case "back": w?.history.back(); break;
       case "forward": w?.history.forward(); break;

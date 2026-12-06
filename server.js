@@ -77,9 +77,26 @@ function frameAncestors(req) {
   return `'self' ${proto}://${base} ${proto}://www.${base}`;
 }
 
+async function serveGameCatalog(res) {
+  try {
+    const response = await fetch("https://zft.bistro-cafe.org/api/g/", {
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new Error("Catalog unavailable");
+    const games = await response.json();
+    if (!Array.isArray(games)) throw new Error("Invalid catalog");
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "public, max-age=300" });
+    res.end(JSON.stringify(games));
+  } catch {
+    res.writeHead(502, { "content-type": "text/plain", "cache-control": "no-store" });
+    res.end("Game catalog unavailable");
+  }
+}
+
 const server = http.createServer((req, res) => {
   const { pathname } = new URL(req.url, "http://x");
   const host = hostOf(req);
+  if (pathname === "/api/games" && req.method === "GET") return serveGameCatalog(res);
   if (host.startsWith("go.") && (pathname === "/" || pathname === "/index.html")) {
     res.writeHead(302, { location: protoOf(req) + "://" + host.slice(3) + "/" });
     return res.end();

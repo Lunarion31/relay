@@ -62,12 +62,18 @@
   // is only for http, i.e. localhost dev.
   const WISP_PATH = "/api/sync/";
   const wispUrl = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + WISP_PATH;
+  // Layer 2 frame camouflage: the wrapped transports split traffic across
+  // two wisp sockets with per-socket random URLs and timing jitter, via
+  // public/transport/wrapped.mjs. Plain epoxy / libcurl stay available
+  // as fallbacks in the tune menu.
   const CONNECTIONS = {
+    "wrapped-epoxy": ["/transport/wrapped.mjs", [{ base: "/epoxy/index.mjs", wisp: wispUrl, split: 2, jitterMs: 25 }]],
+    "wrapped-libcurl": ["/transport/wrapped.mjs", [{ base: "/libcurl/index.mjs", websocket: wispUrl, split: 2, jitterMs: 25 }]],
     epoxy: ["/epoxy/index.mjs", [{ wisp: wispUrl }]],
     libcurl: ["/libcurl/index.mjs", [{ websocket: wispUrl }]],
   };
   const engine = ENGINES[params.get("engine")] ? params.get("engine") : "scramjet";
-  let connection = CONNECTIONS[params.get("conn")] ? params.get("conn") : "epoxy";
+  let connection = CONNECTIONS[params.get("conn")] ? params.get("conn") : "wrapped-epoxy";
 
   const { ScramjetController } = $scramjetLoadController();
   const sj = new ScramjetController({

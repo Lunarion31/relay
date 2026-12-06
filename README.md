@@ -20,6 +20,8 @@ Then open http://localhost:8080 (set `PORT` to use another port). Service worker
 - **Connection:** traffic goes over the [wisp](https://github.com/MercuryWorkshop/wisp-protocol)
   protocol to a configurable WebSocket path on this server (`WISP_PATH`, default
   `/api/sync/`), through epoxy or libcurl (both encrypt end to end, in the browser).
+  By default both go through `public/transport/wrapped.mjs`, which splits traffic
+  across two wisp sockets with per-socket random URLs and timing jitter.
 - **Server:** `server.js` serves `public/` and the engine files from `node_modules`, and runs the wisp endpoint.
 - **Page:** everything else is `public/index.html`: home, tabs, the ⌘K palette, devtools (Eruda)
   and the performance monitor.

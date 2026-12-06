@@ -376,10 +376,10 @@
    * Any engine works with any connection; both are chosen in ⌘K → tune, and both run inside
    * each tab's frame (frame.html), not in this page. */
   const ENGINES = ["scramjet", "ultraviolet"];
-  const CONNECTIONS = ["epoxy", "libcurl"];
+  const CONNECTIONS = ["wrapped-epoxy", "wrapped-libcurl", "epoxy", "libcurl"];
   const pick = (key, list, fallback) => (list.includes(localStorage.getItem(key)) ? localStorage.getItem(key) : fallback);
   const engineName = () => pick("relay.engine", ENGINES, "scramjet");
-  const connName = () => pick("relay.conn", CONNECTIONS, "epoxy");
+  const connName = () => pick("relay.conn", CONNECTIONS, "wrapped-epoxy");
   // A short message at the bottom of the screen, for things that go wrong while browsing.
   let toastTimer;
   function toast(text) {
@@ -1000,7 +1000,8 @@
     { name: "engine", options: ENGINES, get: engineName,
       note: (v) => (v === "scramjet" ? "newer, handles more sites" : "older fallback"),
       set: (v) => { localStorage.setItem("relay.engine", v); reopen(); } },
-    { name: "connection", options: CONNECTIONS, get: connName, note: () => "over wisp",
+    { name: "connection", options: CONNECTIONS, get: connName,
+      note: (v) => (v.startsWith("wrapped-") ? "over wisp, split + jittered" : "over wisp"),
       set: (v) => { localStorage.setItem("relay.conn", v); reopen(); } },
   ];
   async function cycle(st, dir) {

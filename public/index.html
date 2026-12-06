@@ -510,29 +510,52 @@
     : CATS[c] || [];
   let cat = localStorage.getItem("relay.cat") || "recent";
 
+  const gameFeed = "https://zft.bistro-cafe.org/api/g/";
+  const builtInGames = CATS.games;
   let catalogState = "idle";
+
+  function catalogGames(entries) {
+    if (!Array.isArray(entries)) throw new Error("Invalid catalog");
+    const games = [];
+    const seen = new Set();
+    for (const entry of entries) {
+      if (typeof entry?.name !== "string" || !entry.name.trim()) continue;
+      let url;
+      try { url = new URL(entry.url); } catch { continue; }
+      if (!["http:", "https:"].includes(url.protocol)) continue;
+      url.protocol = "https:";
+      if (!url.href.startsWith(gameFeed) || seen.has(url.href)) continue;
+      seen.add(url.href);
+      games.push([entry.name.trim(), url.href]);
+    }
+    if (!games.length) throw new Error("Empty catalog");
+    return games;
+  }
+
+  async function fetchGames(source) {
+    const response = await fetch(source, { credentials: "omit", signal: AbortSignal.timeout(6000) });
+    if (!response.ok) throw new Error("Catalog unavailable");
+    return catalogGames(await response.json());
+  }
+
   async function loadGames() {
     if (catalogState === "loading" || catalogState === "ready") return;
     catalogState = "loading";
+    try {
+      const cached = JSON.parse(localStorage.getItem("relay.gameCatalog"));
+      CATS.games = builtInGames.concat(catalogGames(cached));
+    } catch {}
+    renderCats();
     renderList();
     try {
-      const base = "https://zft.bistro-cafe.org/api/g/";
-      const response = await fetch("/api/games", { signal: AbortSignal.timeout(15000) });
-      if (!response.ok) throw new Error("Catalog unavailable");
-      const entries = await response.json();
-      const games = [];
-      const seen = new Set();
-      for (const entry of entries) {
-        const url = URL.parse(entry?.url);
-        if (!url || !["http:", "https:"].includes(url.protocol)) continue;
-        url.protocol = "https:";
-        if (!url.href.startsWith(base) || typeof entry.name !== "string" || !entry.name.trim() || seen.has(url.href)) continue;
-        seen.add(url.href);
-        games.push([entry.name.trim(), url.href]);
-      }
-      if (!games.length) throw new Error("Empty catalog");
-      CATS.games.push(...games);
+      let games;
+      try { games = await fetchGames(gameFeed); }
+      catch { games = await fetchGames("/api/games"); }
+      CATS.games = builtInGames.concat(games);
       catalogState = "ready";
+      try {
+        localStorage.setItem("relay.gameCatalog", JSON.stringify(games.map(([name, url]) => ({ name, url }))));
+      } catch {}
     } catch {
       catalogState = "failed";
     }
@@ -576,7 +599,7 @@
     if (isGames && catalogState === "loading") rows.push(document.createTextNode("Loading games…"));
     if (isGames && catalogState === "failed") {
       const retry = document.createElement("button");
-      retry.textContent = "Catalog unavailable · Retry";
+      retry.textContent = CATS.games.length > builtInGames.length ? "Showing saved catalog · Retry refresh" : "Catalog unavailable · Retry";
       retry.onclick = loadGames;
       rows.push(retry);
     }

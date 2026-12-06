@@ -127,10 +127,16 @@
   .rows .empty { color: var(--ink-3); padding: 11px 0; border-bottom: 1px solid var(--line); }
   .rail .cats .w.cur { color: var(--ink); }
   .rail .cats .w.cur span:first-child::after { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); margin-left: 8px; vertical-align: middle; }
-  .ad-lg {
-    margin-top: 56px; height: 90px; max-width: 728px; border: 1px solid var(--line);
-    display: grid; place-items: center; color: var(--ink-3); font-size: 12px; letter-spacing: .02em;
-  }
+  /* Ad slots: exact standard sizes, so network banners fit with nothing cropped.
+     The dashed box and label only show until your network's code is pasted in. */
+  .ad { flex: none; display: grid; place-items: center; overflow: hidden; color: var(--ink-3); font-size: 11px; letter-spacing: .02em; }
+  .ad:not(:has(> :not(span))) { border: 1px dashed var(--line-2); }
+  .ad-lg { width: 728px; max-width: 100%; height: 90px; margin-top: 56px; }
+  .ad-home-sm { width: 320px; height: 50px; margin: 48px auto 0; display: none; }
+  .ad-bar { width: 320px; height: 50px; }
+  @media (max-width: 1100px) { .ad-bar { display: none; } }
+  @media (max-width: 760px) { .ad-lg { display: none; } .ad-home-sm { display: grid; } }
+  .rail .legal { margin-top: auto; font-size: 13px; }
   @media (max-width: 760px) {
     #home { grid-template-columns: 1fr; }
     .rail { position: static; height: auto; flex-direction: row; justify-content: space-between; align-items: center; padding: 20px 16px; }
@@ -186,11 +192,7 @@
   .addr .pretty b { color: var(--ink); font-weight: 500; }
   .addr input:focus + .pretty { display: none; }
   .k kbd { border: 1px solid var(--line-2); border-radius: 5px; padding: 3px 6px; font-size: 12px; }
-  .ad-sm {
-    width: 234px; height: 32px; border: 1px solid var(--line); border-radius: 8px; display: grid; place-items: center;
-    color: var(--ink-3); font-size: 11px; flex: none;
-  }
-  @media (max-width: 760px) { .ad-sm, .bar .k, .bar .mark span { display: none; } .bar { gap: 8px; padding: 0 10px; } }
+  @media (max-width: 760px) { .bar .k, .bar .mark span { display: none; } .bar { gap: 8px; padding: 0 10px; } }
   .progress { height: 1px; background: var(--accent); width: 0; opacity: 0; flex: none; margin-top: -1px; }
   .progress.on { opacity: 1; width: 70%; transition: width 6s cubic-bezier(.1,.6,.3,1); }
   .progress.done { opacity: 0; width: 100%; transition: width .2s, opacity .4s .2s; }
@@ -273,6 +275,7 @@
       <button class="w" data-act="focus"><span>go</span><kbd>/</kbd></button>
       <button class="w" data-act="palette"><span>tune</span><kbd class="mod">⌘k</kbd></button>
     </nav>
+    <a class="w legal" href="/privacy.html">privacy</a>
   </aside>
 
   <main class="col">
@@ -286,8 +289,10 @@
       <div class="label" id="listLabel"></div>
       <div class="rows" id="list"></div>
     </div>
-    <!-- Ad slot (728x90): replace this div with your ad network's tag -->
-    <div class="ad-lg">advertisement</div>
+    <!-- AD SLOT 728x90 (desktop home): replace the <span> inside with your network's 728x90 code -->
+    <div class="ad ad-lg" id="adHome"><span>advertisement</span></div>
+    <!-- AD SLOT 320x50 (phone home): replace the <span> inside with your network's 320x50 code -->
+    <div class="ad ad-home-sm" id="adHomeSm"><span>advertisement</span></div>
   </main>
 </div>
 
@@ -310,8 +315,8 @@
     <button class="ib" id="devBtn" data-act="devtools" aria-label="devtools" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/></svg></button>
     <button class="ib" id="perfBtn" data-act="perf" aria-label="performance monitor" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></button>
     <button class="ib" data-act="home" title="home" aria-label="home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg></button>
-    <!-- Ad slot (234x60 or similar): replace this div with your ad network's tag -->
-    <div class="ad-sm">advertisement</div>
+    <!-- AD SLOT 320x50 (browsing bar, wide screens): replace the <span> inside with your network's 320x50 code -->
+    <div class="ad ad-bar" id="adBar"><span>advertisement</span></div>
   </div>
   <div class="progress" id="progress"></div>
   <div id="stage">

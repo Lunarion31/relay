@@ -7,7 +7,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { server as wisp } from "@mercuryworkshop/wisp-js/server";
+import { server as wisp, logging as wispLog } from "@mercuryworkshop/wisp-js/server";
+
+// wisp logs visitors' IP addresses and the sites they open (at its info level, and in warnings
+// about failed connections). Hosts keep console output, so that would be a browsing history, and
+// the privacy policy (public/privacy.html, section 3) says Relay keeps none. Keep wisp silent.
+wispLog.set_level(wispLog.NONE);
 
 const require = createRequire(import.meta.url);
 const { uvPath } = require("@titaniumnetwork-dev/ultraviolet");
